@@ -207,6 +207,6 @@ I used an AI assistant (Claude) heavily, to write most of the code, tests and do
   2. Queued admit cards weren't in the read model, so candidates saw "not released" instead of their queue position (scenario 6).
   3. A delivery receipt could arrive before the worker recorded "sent", so the receipt was lost and a needless WhatsApp went out (scenario 13: 65 fallbacks for 32 drops, now equal).
   4. The SMS limiter shared the vendor's exact limit, so second-boundary drift caused 429s. Now it has 10% headroom.
-  5. Re-scans of the same paper were raised as conflicts. Now identical readings count as duplicates.
+  5. Re-scans of the same paper were raised as conflicts. Now identical readings count as duplicates. The first version of this fix left those images unaccounted for, and the full scenario run caught it through `INV4.no-image-lost`. They now get an explicit `duplicate` state pointing at the sheet (migration `0001_duplicate_images`).
   6. The scenario runner's "idle" check missed in-flight messages (fixed by also watching the outboxes and requiring consecutive idle readings).
 - **Tests that were wrong, not the code**: e.g. scenario 10 expected every candidate to be affected by the dropped question, but candidates who had already answered it correctly aren't affected.

@@ -119,6 +119,10 @@ async function onOmrJob(ctx: Ctx, e: Envelope) {
       const { rows: [ex] } = await tx.query(`SELECT image_sha, serial, bubbles, applicant_id, shift FROM scan.sheets WHERE serial=$1 OR (applicant_id=$2 AND shift=$3)`, [h.serial, h.applicantId, h.shift]);
       // A re-scan of the same paper: different image bytes, same serial and same marks -> plain duplicate.
       const sameReading = ex && ex.serial === h.serial && ex.applicant_id === h.applicantId && ex.shift === h.shift && (ex.bubbles === h.bubbles || !h.readable);
+      if (ex && ex.image_sha !== imageSha && sameReading) {
+        await tx.query(`UPDATE scan.raw_images SET status='duplicate', duplicate_of=$2 WHERE image_sha=$1`, [imageSha, ex.serial]);
+        return;
+      }
       if (ex && ex.image_sha !== imageSha && !sameReading) {
         await tx.query(`INSERT INTO scan.sheet_conflicts (serial, image_sha, reason, detected_at) VALUES ($1,$2,$3,$4)`, [h.serial, imageSha, 'different image for an existing sheet', now()]);
         await raiseAlert(ctx.redis, { kind: 'sheet-conflict', serial: h.serial, applicantId: h.applicantId, shift: h.shift });
