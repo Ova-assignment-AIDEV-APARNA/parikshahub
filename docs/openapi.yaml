@@ -1,0 +1,365 @@
+openapi: 3.1.0
+info:
+  title: ParikshaHub API
+  version: 0.1.0
+  description: |
+    Public, staff and department endpoints, as reached through the gateway
+    (`/api/<service>/...`). Each service can also be called directly on its
+    own port without the `/api/<service>` prefix.
+
+    Auth: `Authorization: Bearer <token>` from `POST /api/auth/login`.
+    Roles: candidate, controller, finance, expert, reviewer, department, hub, centre, admin
+    (admin can do everything). Candidates can only read their own records.
+    Every response carries `x-trace-id`. Send one to join an existing trace.
+    Errors: `{ "error": string, "traceId": string }`.
+servers:
+  - url: http://localhost:8080
+security:
+  - bearer: []
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  parameters:
+    applicantId: { name: id, in: path, required: true, schema: { type: string, example: A0000001 } }
+    shift: { name: shift, in: path, required: true, schema: { type: string, enum: [S1, S2, S3] } }
+  schemas:
+    Error: { type: object, properties: { error: { type: string }, traceId: { type: string } } }
+    KeyEntry:
+      type: object
+      properties:
+        accept: { type: array, items: { type: string, enum: [A, B, C, D] }, description: more than one = any is correct }
+        dropped: { type: boolean, description: everyone gets +1 }
+    Result:
+      type: object
+      properties:
+        status: { type: string, enum: [published, not_published] }
+        publishAt: { type: string, format: date-time }
+        revision: { type: integer }
+        revisionInfo: { type: object, properties: { revision: { type: integer }, reason: { type: string }, publish_at: { type: string } } }
+        applicantId: { type: string }
+        name: { type: string }
+        rank: { type: integer }
+        normalised: { type: number }
+        raw: { type: number }
+        correct: { type: integer }
+        wrong: { type: integer }
+        blank: { type: integer }
+        shift: { type: string }
+        provisionalRaw: { type: number, description: raw marks under the provisional key }
+        keyChanges:
+          type: array
+          description: per question, why marks changed between the provisional and final key
+          items: { type: object, properties: { question: { type: integer }, marked: { type: string }, before: { type: number }, after: { type: number }, why: { type: string } } }
+        selected: { type: string, nullable: true, description: department id if selected }
+        trace: { type: object, properties: { sheetSerial: { type: string }, keyVersion: { type: integer }, normalisationVersion: { type: integer } } }
+        corrections:
+          type: array
+          description: every published correction that changed this candidate, with before/after and reason
+          items: { type: object }
+
+paths:
+  # ------------------------------------------------------------------ auth
+  /api/auth/login:
+    post:
+      tags: [auth]
+      security: []
+      summary: Log in (candidate with roll number + date of birth, or staff/department user)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - { type: object, required: [applicantId, dob], properties: { applicantId: { type: string }, dob: { type: string, format: date } } }
+                - { type: object, required: [username, password], properties: { username: { type: string }, password: { type: string } } }
+      responses:
+        '200': { description: token, content: { application/json: { schema: { type: object, properties: { token: { type: string }, role: { type: string }, sub: { type: string } } } } } }
+        '401': { description: invalid credentials }
+
+  # ---------------------------------------------------------- registration
+  /api/registration/applicants:
+    post:
+      tags: [registration]
+      security: []
+      summary: Apply. Fee-waived applicants become eligible at once; others after payment.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, dob, phone, districtPrefs]
+              properties:
+                name: { type: string }
+                dob: { type: string, format: date }
+                phone: { type: string }
+                districtPrefs: { type: array, minItems: 3, maxItems: 3, items: { type: string, example: DIST01 } }
+                groundFloor: { type: boolean }
+                scribe: { type: boolean }
+                feeWaiver: { type: boolean }
+      responses: { '201': { description: created (includes a candidate token) }, '400': { description: invalid } }
+  /api/registration/applicants/{id}:
+    get:
+      tags: [registration]
+      summary: Application, payments, objections and refunds (self, controller, finance)
+      parameters: [{ $ref: '#/components/parameters/applicantId' }]
+      responses: { '200': { description: ok }, '403': { description: not yours }, '404': { description: not found } }
+  /api/registration/applicants/{id}/payments:
+    post:
+      tags: [registration]
+      summary: Start (or resume) paying the exam fee. Never opens a second order while one is unresolved.
+      parameters: [{ $ref: '#/components/parameters/applicantId' }]
+      responses:
+        '200': { description: order, content: { application/json: { schema: { type: object, properties: { orderId: { type: string }, payUrl: { type: string } } } } } }
+        '409': { description: already paid, or fee waived }
+  /api/registration/payments/callback:
+    post:
+      tags: [registration]
+      security: []
+      summary: Payment gateway callback (signed). Triggers a status query; the status query decides.
+      parameters:
+        - { name: x-gw-timestamp, in: header, required: true, schema: { type: string } }
+        - { name: x-gw-signature, in: header, required: true, schema: { type: string } }
+      responses: { '200': { description: recorded }, '401': { description: bad signature } }
+  /api/registration/payments/{orderId}/reconcile:
+    post:
+      tags: [registration]
+      summary: Finance - force a status query for an order
+      parameters: [{ name: orderId, in: path, required: true, schema: { type: string } }]
+      responses: { '200': { description: state } }
+  /api/registration/applicants/{id}/objections:
+    post:
+      tags: [registration]
+      summary: Object to one answer (₹100, refunded once if upheld). Closed once a shift's key is final.
+      parameters: [{ $ref: '#/components/parameters/applicantId' }]
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [shift, question, claimed], properties: { shift: { type: string }, question: { type: integer, minimum: 1, maximum: 150 }, claimed: { type: string, enum: [A, B, C, D] } } } } }
+      responses: { '201': { description: objection + payment order }, '409': { description: window closed / already paid } }
+  /api/registration/objections:
+    get:
+      tags: [registration]
+      summary: Expert/finance - objections grouped by shift/question/claim/status
+      responses: { '200': { description: ok } }
+  /api/registration/applicants/{id}/photo:
+    put:
+      tags: [registration]
+      summary: Replace photo. The live admit card is reissued at urgent priority.
+      parameters: [{ $ref: '#/components/parameters/applicantId' }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { imageBase64: { type: string } } } } } }
+      responses: { '200': { description: new photo version } }
+
+  # ------------------------------------------------------------ allocation
+  /api/allocation/allocation/runs:
+    post:
+      tags: [allocation]
+      summary: Controller - run the allocation (commit) or recompute and compare (verify)
+      requestBody: { content: { application/json: { schema: { type: object, properties: { mode: { type: string, enum: [commit, verify] } } } } } }
+      responses:
+        '200': { description: run result with outputHash; verify returns identical true/false }
+        '409': { description: admit cards released; allocation frozen }
+        '422': { description: not enough suitable seats (nothing written) }
+  /api/allocation/centres:
+    get: { tags: [allocation], summary: Controller - centres with seat counts, responses: { '200': { description: ok } } }
+  /api/allocation/centres/{id}/cancel:
+    post:
+      tags: [allocation]
+      summary: Controller - cancel a centre; move only its candidates, reissue their cards, notify each once
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { reason: { type: string } } } } } }
+      responses: { '200': { description: moved count }, '422': { description: cannot relocate (nothing changed) } }
+  /api/allocation/admit-cards/release:
+    post: { tags: [allocation], summary: Controller - create a card and a bulk job for every seated candidate, responses: { '200': { description: ok } } }
+  /api/allocation/admit-cards-summary:
+    get: { tags: [allocation], summary: Controller - cards by status, responses: { '200': { description: ok } } }
+  /api/allocation/admit-cards/{id}:
+    get:
+      tags: [allocation]
+      summary: Where is my admit card? (status, approximate queue position, progress). Served from Redis.
+      parameters: [{ $ref: '#/components/parameters/applicantId' }]
+      responses: { '200': { description: status }, '403': { description: not yours } }
+  /api/allocation/admit-cards/{id}/pdf:
+    get:
+      tags: [allocation]
+      summary: Download the current admit card PDF
+      parameters: [{ $ref: '#/components/parameters/applicantId' }]
+      responses: { '200': { description: PDF, content: { application/pdf: {} } }, '404': { description: not ready } }
+  /api/allocation/assignments:
+    get:
+      tags: [allocation]
+      summary: Controller/hub - seat assignments (filter by centreId, shift)
+      parameters:
+        - { name: centreId, in: query, schema: { type: string } }
+        - { name: shift, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer } }
+      responses: { '200': { description: ok } }
+  /verify/card/{cardId}:
+    get:
+      tags: [public]
+      security: []
+      summary: QR check of an admit card. A replaced or withdrawn card shows valid=false.
+      parameters:
+        - { name: cardId, in: path, required: true, schema: { type: string } }
+        - { name: s, in: query, required: true, schema: { type: string }, description: signature printed in the QR }
+      responses: { '200': { description: '{ valid, status, version, name (masked), centre, district, shift, reason }' }, '404': { description: unknown } }
+
+  # -------------------------------------------------------------- scanning
+  /api/scanning/uploads:
+    post:
+      tags: [scanning]
+      summary: Hub - start or resume a batch upload (idempotent on hubId+batchId). Returns chunks already received.
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [hubId, batchId, totalBytes, chunkSize, sha256], properties: { hubId: { type: string }, batchId: { type: string }, totalBytes: { type: integer }, chunkSize: { type: integer }, sha256: { type: string } } } } }
+      responses: { '201': { description: new }, '200': { description: existing (duplicate=true, receivedChunks) }, '409': { description: batch id reused for different content } }
+  /api/scanning/uploads/{uploadId}:
+    get: { tags: [scanning], summary: Hub - upload status and received chunks, parameters: [{ name: uploadId, in: path, required: true, schema: { type: string } }], responses: { '200': { description: ok } } }
+  /api/scanning/uploads/{uploadId}/chunks/{idx}:
+    put:
+      tags: [scanning]
+      summary: Hub - send one chunk (raw bytes). Re-sending is harmless.
+      parameters:
+        - { name: uploadId, in: path, required: true, schema: { type: string } }
+        - { name: idx, in: path, required: true, schema: { type: integer } }
+        - { name: x-chunk-sha256, in: header, schema: { type: string } }
+      requestBody: { content: { application/octet-stream: {} } }
+      responses: { '200': { description: stored }, '400': { description: damaged in transit } }
+  /api/scanning/uploads/{uploadId}/complete:
+    post: { tags: [scanning], summary: Hub - all chunks sent; queue for ingestion (once), parameters: [{ name: uploadId, in: path, required: true, schema: { type: string } }], responses: { '200': { description: ok }, '409': { description: missing chunks } } }
+  /api/scanning/attendance:
+    post:
+      tags: [scanning]
+      summary: Centre - attendance (late and out of order allowed; higher seq wins per candidate)
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [centreId, shift, seq, records], properties: { centreId: { type: string }, shift: { type: string }, seq: { type: integer }, records: { type: array, items: { type: object, properties: { applicantId: { type: string }, present: { type: boolean } } } } } } } }
+      responses: { '200': { description: applied / ignored as older } }
+  /api/scanning/review-queue:
+    get: { tags: [scanning], summary: Reviewer - sheets the machine could not read, responses: { '200': { description: ok } } }
+  /api/scanning/review/{serial}:
+    post:
+      tags: [scanning]
+      summary: Reviewer - enter the marks of an unreadable sheet (150 chars of A-D or '-')
+      parameters: [{ name: serial, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { responses: { type: string } } } } } }
+      responses: { '200': { description: ok } }
+  /api/scanning/shifts/{shift}/close:
+    post:
+      tags: [scanning]
+      summary: Controller - fix the sheet set of a shift. Refused while uploads, images, reviews or attendance are outstanding.
+      parameters: [{ $ref: '#/components/parameters/shift' }]
+      responses: { '200': { description: closed }, '409': { description: blocking items listed } }
+  /api/scanning/corrupt:
+    get: { tags: [scanning], summary: Controller - corrupt images awaiting rescan, responses: { '200': { description: ok } } }
+  /api/scanning/corrupt/{sha}/resolve:
+    post: { tags: [scanning], summary: Controller - mark a corrupt image resolved (after rescan), parameters: [{ name: sha, in: path, required: true, schema: { type: string } }], responses: { '200': { description: ok } } }
+  /api/scanning/stats:
+    get: { tags: [scanning], summary: Sheets, images, uploads by status, responses: { '200': { description: ok } } }
+
+  # --------------------------------------------------------------- scoring
+  /api/scoring/keys/{shift}:
+    get:
+      tags: [scoring]
+      security: []
+      summary: Public - every published key version of a shift
+      parameters: [{ $ref: '#/components/parameters/shift' }]
+      responses: { '200': { description: versions } }
+    post:
+      tags: [scoring]
+      summary: Expert - publish a key version (full answers, entries, or changes to the latest). Triggers re-scoring.
+      parameters: [{ $ref: '#/components/parameters/shift' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                answers: { type: string, description: 150 letters A-D }
+                entries: { type: array, items: { $ref: '#/components/schemas/KeyEntry' } }
+                changes: { type: array, items: { type: object, properties: { question: { type: integer }, accept: { type: array, items: { type: string } }, dropped: { type: boolean } } } }
+                final: { type: boolean }
+                reason: { type: string }
+      responses: { '201': { description: version, rescore jobs }, '409': { description: key already final } }
+  /api/scoring/status:
+    get: { tags: [scoring], summary: Per shift - key version, sheets, scored against latest key, closed; normalisation versions, responses: { '200': { description: ok } } }
+  /api/scoring/normalisations/recompute:
+    post:
+      tags: [scoring]
+      summary: Controller - request a corrected normalisation (creates a new version and, downstream, a new result revision)
+      requestBody: { content: { application/json: { schema: { type: object, properties: { reason: { type: string } } } } } }
+      responses: { '200': { description: ok } }
+
+  # --------------------------------------------------------------- results
+  /api/results/results/{id}:
+    get:
+      tags: [results]
+      security: [{ bearer: [] }, {}]
+      summary: Result lookup (candidate token, or roll number + ?dob=). Nothing before the announced minute. Served from Redis only.
+      parameters:
+        - { $ref: '#/components/parameters/applicantId' }
+        - { name: dob, in: query, schema: { type: string, format: date } }
+      responses: { '200': { description: result, content: { application/json: { schema: { $ref: '#/components/schemas/Result' } } } }, '404': { description: no result (same answer for wrong dob) } }
+  /api/results/revisions:
+    get: { tags: [results], summary: Controller - all revisions with status and merit hash, responses: { '200': { description: ok } } }
+  /api/results/publications:
+    post:
+      tags: [results]
+      summary: Controller - schedule a staged revision at an exact minute (read model is warmed now; visible from that minute)
+      requestBody: { content: { application/json: { schema: { type: object, required: [revision, publishAt], properties: { revision: { type: integer }, publishAt: { type: string, format: date-time } } } } } }
+      responses: { '200': { description: scheduled, with number of changed candidates }, '409': { description: not staged / newer exists } }
+  /api/results/merit:
+    get: { tags: [results], summary: Controller - merit list of a revision, parameters: [{ name: revision, in: query, schema: { type: integer } }, { name: limit, in: query, schema: { type: integer } }], responses: { '200': { description: ok } } }
+  /api/results/departments/{id}/selections:
+    get: { tags: [departments], summary: Department - current selections for its posts, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: ok }, '403': { description: other department } } }
+  /api/results/departments/{id}/feed:
+    get:
+      tags: [departments]
+      summary: Department - ordered feed of signed notifications (catch up after downtime)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { name: after, in: query, schema: { type: integer } }]
+      responses: { '200': { description: deliveries after the given id } }
+  /api/results/departments/deliveries:
+    get: { tags: [departments], summary: Controller - delivery status per department, responses: { '200': { description: ok } } }
+  /verify/selection/{deptId}/{applicantId}:
+    get:
+      tags: [public]
+      security: []
+      summary: QR check of a selection. A withdrawn selection shows valid=false.
+      parameters: [{ name: deptId, in: path, required: true, schema: { type: string } }, { name: applicantId, in: path, required: true, schema: { type: string } }]
+      responses: { '200': { description: '{ valid, status, asOfRevision }' } }
+
+  # ---------------------------------------------------------- notification
+  /api/notification/notifications/{id}:
+    get: { tags: [notification], summary: A candidate's notifications and delivery status per channel, parameters: [{ $ref: '#/components/parameters/applicantId' }], responses: { '200': { description: ok } } }
+  /api/notification/dlr/{channel}:
+    post:
+      tags: [notification]
+      security: []
+      summary: Vendor delivery receipt
+      parameters: [{ name: channel, in: path, required: true, schema: { type: string, enum: [sms, whatsapp] } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { clientMsgId: { type: string }, status: { type: string } } } } } }
+      responses: { '200': { description: ok } }
+  /api/notification/stats:
+    get: { tags: [notification], summary: Controller - notifications by channel and status, responses: { '200': { description: ok } } }
+
+  # ----------------------------------------------- operations (every service)
+  /api/{service}/health:
+    get: { tags: [ops], security: [], summary: Liveness and dependency checks, parameters: [{ name: service, in: path, required: true, schema: { type: string } }], responses: { '200': { description: ok }, '503': { description: degraded } } }
+  /api/{service}/admin/invariants:
+    get: { tags: [ops], summary: Admin - the service's invariant checks over its own data, parameters: [{ name: service, in: path, required: true, schema: { type: string } }], responses: { '200': { description: '{ ok, results[] }' } } }
+  /api/{service}/admin/alerts:
+    get: { tags: [ops], summary: Recent alerts (dead letters, corrupt images, unreachable departments, stalls), parameters: [{ name: service, in: path, required: true, schema: { type: string } }], responses: { '200': { description: ok } } }
+  /api/{service}/admin/queues:
+    get: { tags: [ops], summary: Queue depth, consumers and DLQ size of every queue, parameters: [{ name: service, in: path, required: true, schema: { type: string } }], responses: { '200': { description: ok } } }
+  /api/{service}/admin/clock:
+    get: { tags: [ops], security: [], summary: The platform clock, parameters: [{ name: service, in: path, required: true, schema: { type: string } }], responses: { '200': { description: ok } } }
+    post:
+      tags: [ops]
+      summary: Admin - set (at) or advance (advanceMs) the platform clock for every process, or reset (at=null)
+      parameters: [{ name: service, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { at: { type: string, nullable: true }, advanceMs: { type: integer } } } } } }
+      responses: { '200': { description: new now } }
+  /api/{service}/admin/chaos:
+    post:
+      tags: [ops]
+      summary: Admin - kill a component, or hold it down/up (fault injection for scenarios)
+      parameters: [{ name: service, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { component: { type: string }, action: { type: string, enum: [kill, down, up] } } } } } }
+      responses: { '200': { description: ok } }
+  /api/{service}/admin/reset:
+    post: { tags: [ops], summary: Admin - wipe the service's data (only if ALLOW_RESET=true; for tests), parameters: [{ name: service, in: path, required: true, schema: { type: string } }], responses: { '200': { description: ok }, '403': { description: disabled } } }
