@@ -1,0 +1,46 @@
+{
+  "name": "parikshahub",
+  "version": "0.1.0",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/main.js",
+    "dev": "tsx src/main.ts",
+    "test": "vitest run test/unit test/property",
+    "test:integration": "vitest run test/integration",
+    "test:all": "vitest run test/unit test/property test/integration test/scenarios --no-file-parallelism",
+    "test:scenarios": "vitest run test/scenarios --no-file-parallelism",
+    "scenario": "tsx scenarios/runner.ts",
+    "load": "tsx load/lookup.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1185.0",
+    "amqplib": "^2.4.3",
+    "drizzle-orm": "^0.45.4",
+    "express": "^5.3.0",
+    "http-proxy-middleware": "^4.2.2",
+    "ioredis": "^6.1.1",
+    "pdfkit": "^0.21.0",
+    "pg": "^8.23.1",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.8",
+    "@types/autocannon": "^7.12.7",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "@types/pdfkit": "^0.17.7",
+    "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
+    "autocannon": "^9.0.0",
+    "drizzle-kit": "^0.31.11",
+    "fast-check": "^4.11.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module"
+}
