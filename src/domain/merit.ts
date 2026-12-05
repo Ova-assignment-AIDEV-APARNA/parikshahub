@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto';
 import { rankMerit } from './scoring.js';
 
-// Merit list + selections: a pure function of (snapshot rows, dates of birth,
-// department vacancies). Rebuilding from history = running this again.
 
 export interface SnapshotRow {
   applicantId: string;
@@ -26,12 +24,7 @@ export interface MeritRow extends SnapshotRow {
   deptId: string | null;
 }
 
-/**
- * Selection rule (assumption, see solution.md): the brief gives no candidate
- * post preferences, so the top N candidates (N = total vacancies) are
- * selected, and handed to departments round-robin in merit order (dept order
- * by id), skipping departments that are full. Deterministic.
- */
+// Top N by merit are selected and assigned to departments round-robin.
 export function buildMerit(rows: SnapshotRow[], dob: Map<string, string>, depts: { id: string; vacancies: number }[]): MeritRow[] {
   const ranked = rankMerit(rows.map((r) => ({ ...r, dob: dob.get(r.applicantId) ?? '9999-12-31' })));
   const left = [...depts].sort((a, b) => (a.id < b.id ? -1 : 1)).map((d) => ({ ...d }));

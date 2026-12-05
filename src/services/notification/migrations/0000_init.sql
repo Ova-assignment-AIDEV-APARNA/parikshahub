@@ -4,9 +4,7 @@ CREATE TABLE notif.recipients (
   phone text NOT NULL
 );
 --> statement-breakpoint
--- The delivery ledger. (key, channel) is unique, so the same notification can
--- be sent at most once per channel (invariant 9). Fallback to another channel
--- is a new row for the same key.
+-- One send per (key, channel).
 CREATE TABLE notif.notifications (
   key text NOT NULL,
   channel text NOT NULL CHECK (channel IN ('sms', 'whatsapp')),

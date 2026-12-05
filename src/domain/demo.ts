@@ -1,7 +1,6 @@
 import { rng } from './sheetFormat.js';
 import type { Centre } from './allocation.js';
 
-// Deterministic demo data. Same (count, seed) -> same applicants and centres.
 
 export const DISTRICTS = Array.from({ length: 30 }, (_, i) => `DIST${String(i + 1).padStart(2, '0')}`);
 
@@ -24,10 +23,9 @@ export function demoApplicants(count: number, seed: number, start = 1): DemoAppl
   const out: DemoApplicant[] = [];
   for (let i = 0; i < count; i++) {
     const n = start + i;
-    // Each applicant depends only on (seed, n), so batching never changes the data.
     const r = rng(seed * 7919 + n * 104_729);
     r();
-    // Skewed first preference: a few "popular" districts fill up, exercising fallback rules.
+    // skewed so some districts fill up
     const first = DISTRICTS[Math.floor(r() ** 1.6 * DISTRICTS.length)];
     const prefs = [first];
     while (prefs.length < 3) {
@@ -53,7 +51,6 @@ export function demoApplicants(count: number, seed: number, start = 1): DemoAppl
   return out;
 }
 
-/** Centres sized so total seats are ~20% above the number of applicants. */
 export function demoCentres(applicants: number, seed: number, count?: number): Centre[] {
   const r = rng(seed * 104729 + 17);
   const n = count ?? Math.min(450, Math.max(DISTRICTS.length, Math.round(applicants / 2000)));
@@ -73,18 +70,15 @@ export function demoCentres(applicants: number, seed: number, count?: number): C
   return out;
 }
 
-/** The "true" answers of a shift's paper (what the experts eventually agree on). */
 export function trueKey(shift: string, seed = 1): string {
   const r = rng(seed * 31 + shift.charCodeAt(1) * 1009);
   return Array.from({ length: 150 }, () => 'ABCD'[Math.floor(r() * 4)]).join('');
 }
 
-/** Simulated candidate responses: ability in [0,1] drives the share of correct answers. */
 export function simulatedResponses(applicantId: string, shift: string, seed = 1): string {
   const key = trueKey(shift, seed);
   const n = Number(applicantId.replace(/\D/g, '')) || 1;
   const r = rng(seed * 65537 + n);
-  // Shifts differ in difficulty, which is why normalisation exists.
   const difficulty = { S1: 0.0, S2: -0.08, S3: 0.06 }[shift] ?? 0;
   const ability = Math.min(0.95, Math.max(0.1, 0.35 + r() * 0.5 + difficulty));
   let out = '';
@@ -97,7 +91,6 @@ export function simulatedResponses(applicantId: string, shift: string, seed = 1)
   return out;
 }
 
-/** Recruiting departments and their vacancies, scaled to the applicant count. */
 export function demoDepartments(applicants: number) {
   const totalPosts = Math.max(40, Math.round((applicants / 900_000) * 3200));
   return Array.from({ length: 40 }, (_, i) => ({

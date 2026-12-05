@@ -13,17 +13,6 @@ import { log } from '../../platform/trace.js';
 import { raiseAlert } from '../../platform/alerts.js';
 import { scoreSheet, explainKeyChange, normalisationParams, normalise, type AnswerKey, type KeyEntry, type Option } from '../../domain/scoring.js';
 
-// Scoring service: answer keys (versioned), raw scores per (sheet, key
-// version), and normalisation runs. Owns schema `score`.
-//
-// The long-running "revised key -> re-score -> re-normalise -> republish"
-// process is driven by events and one idempotent process-manager tick:
-//   key revised  -> rescore jobs (batches of serials) -> scores rows
-//   every 2 s    -> if every shift is closed, has a FINAL key, and every
-//                   sheet has a score for it -> compute normalisation once
-//                   (fingerprinted), write snapshot, emit results.computed.
-// If any step fails it is retried; until it succeeds the previously
-// published result stays live, so a failure never shows a half-updated result.
 
 const S = 'score';
 const SERVICE = 'scoring';
@@ -51,7 +40,7 @@ async function insertScores(tx: Tx, keyVersion: number, sheets: { serial: string
   return r.rowCount ?? 0;
 }
 
-// ------------------------------- consumers --------------------------------
+// Consumers
 async function onSheetEvent(ctx: Ctx, e: Envelope) {
   const p = e.payload;
   await handleOnce(ctx.db, S, 'sheets', e, async (tx) => {
@@ -77,7 +66,6 @@ async function onRescoreJob(ctx: Ctx, e: Envelope) {
   await withTx(ctx.db, async (tx) => {
     const { rows: [k] } = await tx.query(`SELECT entries FROM score.answer_keys WHERE shift=$1 AND version=$2`, [shift, keyVersion]);
     if (!k) throw new Error(`key ${shift} v${keyVersion} not found`);
-    // Only sheets not yet scored for this version: a redelivered batch does nothing.
     const { rows } = await tx.query(
       `SELECT s.serial, s.responses FROM score.sheets s WHERE s.serial = ANY($1)
        AND NOT EXISTS (SELECT 1 FROM score.scores x WHERE x.serial=s.serial AND x.key_version=$2)`,
@@ -94,7 +82,7 @@ async function onRescoreJob(ctx: Ctx, e: Envelope) {
   }
 }
 
-// --------------------------- the process manager --------------------------
+// Finalise: normalise once every shift is closed and fully scored on its final key
 export async function maybeFinalise(ctx: Ctx): Promise<{ state: string; detail?: unknown }> {
   return withTx(ctx.db, async (tx) => {
     await tx.query(`SELECT pg_advisory_xact_lock(hashtext('score:finalise'))`);
@@ -129,7 +117,6 @@ export async function maybeFinalise(ctx: Ctx): Promise<{ state: string; detail?:
     const { rows: [exists] } = await tx.query(`SELECT version FROM score.normalisations WHERE fingerprint=$1`, [fingerprint]);
     if (exists) return { state: 'up-to-date', detail: { normVersion: exists.version } };
 
-    // Everything is scored against the final keys: compute.
     const { rows } = await tx.query(
       `SELECT s.serial, s.applicant_id, s.shift, s.responses, s.image_key, x.key_version, x.raw, x.correct, x.wrong, x.blank, x.dropped
        FROM score.sheets s JOIN score.scores x ON x.serial=s.serial
@@ -140,7 +127,7 @@ export async function maybeFinalise(ctx: Ctx): Promise<{ state: string; detail?:
     const byShift: Record<string, number[]> = {};
     for (const r of rows) (byShift[r.shift] ??= []).push(r.raw);
     const params = normalisationParams(byShift);
-    if (fault?.shift && params.perShift[fault.shift]) params.perShift[fault.shift].mean += Number(fault.meanOffset ?? 5); // injected bug (scenario 14)
+    if (fault?.shift && params.perShift[fault.shift]) params.perShift[fault.shift].mean += Number(fault.meanOffset ?? 5);
     const { rows: provisional } = await tx.query(`SELECT shift, entries FROM score.answer_keys WHERE version=1`);
     const firstKey = Object.fromEntries(provisional.map((p) => [p.shift, p.entries as AnswerKey]));
     const { rows: finals } = await tx.query(`SELECT shift, entries FROM score.answer_keys WHERE (shift, version) IN (SELECT * FROM unnest($1::text[], $2::int[]))`, [Object.keys(keyVersions), Object.values(keyVersions)]);
@@ -181,7 +168,7 @@ export async function maybeFinalise(ctx: Ctx): Promise<{ state: string; detail?:
   });
 }
 
-// ------------------------------- invariants -------------------------------
+// Invariants
 async function invariants(ctx: Ctx): Promise<InvariantResult[]> {
   const { rows: [r] } = await ctx.db.query(`SELECT
     (SELECT count(*)::int FROM (SELECT serial, key_version FROM score.scores GROUP BY 1,2 HAVING count(*)>1) d) AS double_scored,
@@ -193,9 +180,8 @@ async function invariants(ctx: Ctx): Promise<InvariantResult[]> {
   ];
 }
 
-// --------------------------------- API ------------------------------------
+// API
 const KeyBody = z.object({
-  // Either a 150-letter string, or explicit entries for multi-answer / dropped questions.
   answers: z.string().regex(/^[ABCD]{150}$/).optional(),
   entries: z.array(z.object({ accept: z.array(z.enum(['A', 'B', 'C', 'D'])).min(1), dropped: z.boolean().default(false) })).length(150).optional(),
   changes: z.array(z.object({ question: z.number().int().min(1).max(150), accept: z.array(z.enum(['A', 'B', 'C', 'D'])).optional(), dropped: z.boolean().optional() })).optional(),
@@ -207,7 +193,6 @@ export async function startApi() {
   const ctx = await bootstrap(SERVICE, S);
   const app = createApp(ctx, { invariants: () => invariants(ctx), reset: async () => void (await ctx.redis.del(FAULT_KEY, RECOMPUTE_KEY, 'score:test:rescoreJobs')) });
 
-  /** Publish a key version: a full key, or `changes` applied to the latest version. */
   app.post('/keys/:shift', requireRole('expert'), async (req, res) => {
     const shift = z.enum(config.exam.shifts).parse(req.params.shift);
     const b = KeyBody.parse(req.body);
@@ -226,7 +211,6 @@ export async function startApi() {
       await tx.query(`INSERT INTO score.answer_keys VALUES ($1,$2,$3,$4,$5,$6,$7)`, [shift, version, b.final, JSON.stringify(entries), b.reason, req.auth!.sub, now()]);
       if (prev) await emit(tx, S, makeEvent('key.revised', 1, { shift, version, final: b.final, previous: prev.entries, entries, reason: b.reason }));
       else await emit(tx, S, makeEvent('key.published', 1, { shift, version, final: b.final, entries }));
-      // Re-score every sheet of the shift against the new version, in batches.
       const { rows } = await tx.query(`SELECT serial FROM score.sheets WHERE shift=$1 ORDER BY serial`, [shift]);
       const jobs = [];
       for (let i = 0; i < rows.length; i += 1000) jobs.push({ type: 'job.rescore', payload: { shift, keyVersion: version, serials: rows.slice(i, i + 1000).map((r) => r.serial) } });
@@ -236,7 +220,6 @@ export async function startApi() {
     res.status(201).json(out);
   });
 
-  // Published keys are public (candidates need the provisional key to object).
   app.get('/keys/:shift', async (req, res) => {
     const { rows } = await ctx.db.query(`SELECT version, final, entries, reason, created_at FROM score.answer_keys WHERE shift=$1 ORDER BY version`, [req.params.shift]);
     res.json(rows);
@@ -260,7 +243,7 @@ export async function startApi() {
 
   app.post('/normalisations/check', requireRole('controller'), async (_req, res) => void res.json(await maybeFinalise(ctx)));
 
-  // Scenario 14: inject / clear a bug in one shift's normalisation, and request a recompute.
+  // Test hook: offset one shift's mean.
   app.post('/admin/normalisation-fault', requireRole('admin'), async (req, res) => {
     if (req.body.shift) await ctx.redis.set(FAULT_KEY, JSON.stringify({ shift: req.body.shift, meanOffset: req.body.meanOffset ?? 5 }));
     else await ctx.redis.del(FAULT_KEY);
@@ -283,7 +266,6 @@ export async function startWorker() {
     const r = await maybeFinalise(ctx);
     if (r.state === 'computed') log.info(r, 'finalise');
   });
-  // Watchdog: alert if the shifts are closed and keys final but scoring has not converged for long.
   let waitingSince = 0;
   every(30_000, 'finalise-watchdog', async () => {
     const r = await maybeFinalise(ctx);

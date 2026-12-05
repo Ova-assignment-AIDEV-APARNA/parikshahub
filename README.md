@@ -2,8 +2,8 @@
 
 The exam platform for the (fictional) Saptagiri State Recruitment Board, from application to final selection: fees, centre allocation, admit cards, answer-sheet scanning, scoring, answer-key objections, result publication and notifications. It is built so the brief's ten invariants hold under retries, crashes, duplicates and reordering.
 
-- **Live URL**: _TODO: add after deployment (see docs/operations.md §1)_
-- **Video**: _TODO_
+- Live URL: _TODO: add after deployment (see docs/operations.md section 1)_
+- Video: _TODO_
 
 ## One command
 
@@ -14,7 +14,7 @@ git clone <this repo> && cd parikshahub
 docker compose up -d --build
 ```
 
-This starts PostgreSQL, Redis, RabbitMQ, MinIO, all 6 services, 11 worker kinds, the simulators and the gateway. The `seed` container then runs a whole exam with **5,000 demo applicants**: allocation, admit cards, scanned sheets, provisional and revised keys, and a result published at the next minute (takes a few minutes; `docker compose logs -f seed`).
+This starts PostgreSQL, Redis, RabbitMQ, MinIO, all 6 services, 11 worker kinds, the simulators and the gateway. The `seed` container then runs a whole exam with 5,000 demo applicants: allocation, admit cards, scanned sheets, provisional and revised keys, and a result published at the next minute (takes a few minutes; `docker compose logs -f seed`).
 
 - UI and API: http://localhost:8080
 - RabbitMQ console: http://localhost:15672 (pariksha / pariksha)
@@ -49,7 +49,7 @@ docker compose run --rm tools npm run test:scenarios                       # the
 docker compose run --rm tools npm run load -- --prepare --candidates 3000  # lookup load test -> load/results.md
 ```
 
-⚠️ Scenarios **reset all data** before they run (they need `ALLOW_RESET=true`). Re-seed afterwards with `docker compose run --rm seed`.
+Note: Scenarios reset all data before they run (they need `ALLOW_RESET=true`). Re-seed afterwards with `docker compose run --rm seed`.
 
 The scenario runner is repeatable from `--seed`: same applicants, answers, faults and checks. It injects faults through documented interfaces only: simulator switches (`POST /faults`), the platform clock (`POST /api/<svc>/admin/clock`) and the chaos endpoint (`POST /api/<svc>/admin/chaos` kills or holds down any component).
 

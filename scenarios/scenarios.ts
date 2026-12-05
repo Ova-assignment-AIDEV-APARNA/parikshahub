@@ -5,8 +5,6 @@ import {
 } from './lib.js';
 import { config } from '../src/platform/config.js';
 
-// Every scenario from the brief, end to end through the live system.
-// Each one ends by checking every invariant (service + world).
 
 export interface Scenario {
   id: number;
@@ -16,9 +14,8 @@ export interface Scenario {
 }
 
 const chaos = (c: Ctx, component: string, action: 'kill' | 'down' | 'up') => c.post('reg', '/admin/chaos', { component, action });
-export const T0 = new Date('2027-01-20T04:00:00Z'); // a fixed "today" for publication scenarios
+export const T0 = new Date('2027-01-20T04:00:00Z');
 
-/** Everything up to a staged (not yet published) result. */
 export async function pipelineToStaged(c: Ctx, opts: { unreadable?: number; corrupt?: number; absent?: Set<string>; beforeFinal?: () => Promise<void> } = {}) {
   await resetAll(c);
   await seedPlatform(c, c.scale);
@@ -483,7 +480,7 @@ export const SCENARIOS: Scenario[] = [
       await c.post('alloc', '/allocation/runs', { mode: 'commit' }, CONTROLLER);
       const as = await assignments(c);
       await publishProvisionalKeys(c);
-      const x = as[0]; // will be absent (newer record) — but a sheet arrives for them
+      const x = as[0]; // will be absent (newer record) - but a sheet arrives for them
       const y = as[1]; // present, then corrected to absent after scoring
       await uploadSheets(c, as);
       await quiesce(c);

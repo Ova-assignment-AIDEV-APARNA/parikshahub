@@ -2,9 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import { config } from './config.js';
 
-// Small signed-token auth (HMAC-SHA256 over a JSON claim set). Every service
-// verifies tokens itself with the shared secret, so no service has to call an
-// auth service on the hot path (result lookups).
+// HMAC-signed tokens, verified locally by every service.
 export type Role = 'candidate' | 'controller' | 'finance' | 'expert' | 'reviewer' | 'department' | 'hub' | 'centre' | 'admin';
 export interface Claims {
   sub: string; // applicantId, department id, hub id, or staff user
@@ -26,7 +24,7 @@ export function verifyToken(token: string): Claims | null {
   const expected = sign(body);
   if (expected.length !== sig.length || !timingSafeEqual(Buffer.from(expected), Buffer.from(sig))) return null;
   const c = JSON.parse(Buffer.from(body, 'base64url').toString()) as Claims;
-  // Wall clock (not the platform clock) so moving test time never logs people out.
+  // Wall clock, not the platform clock.
   if (c.exp * 1000 < Date.now()) return null;
   return c;
 }
@@ -52,10 +50,7 @@ export const requireRole =
     res.status(403).json({ error: 'forbidden' });
   };
 
-/**
- * Invariant 10: a candidate may only read their own records. Staff roles in
- * `staff` may read anyone's.
- */
+/** Candidates may only read their own records; listed staff roles may read any. */
 export const requireSelfOr =
   (param: string, ...staff: Role[]) =>
   (req: Request, res: Response, next: NextFunction) => {
@@ -66,7 +61,7 @@ export const requireSelfOr =
     res.status(403).json({ error: 'forbidden' });
   };
 
-/** Demo staff accounts (documented in README). Candidates log in with id + date of birth. */
+/** Demo staff accounts. */
 export const DEMO_USERS: Record<string, { password: string; role: Role; sub: string }> = {
   controller: { password: 'controller123', role: 'controller', sub: 'controller' },
   finance: { password: 'finance123', role: 'finance', sub: 'finance' },
@@ -78,12 +73,12 @@ export const DEMO_USERS: Record<string, { password: string; role: Role; sub: str
   HUB01: { password: 'hub123', role: 'hub', sub: 'HUB01' },
 };
 
-/** HMAC signature used on webhooks we send (departments) and receive (gateway). */
+/** Webhook signature (departments and gateway). */
 export function signPayload(secret: string, timestamp: string, body: string) {
   return createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
 }
 
 export const serviceToken = () => issueToken('platform', 'admin', 3600 * 24 * 365);
 
-/** Per-department webhook signing secret (derived; the department receives it out of band). */
+/** Per-department webhook secret. */
 export const departmentSecret = (id: string) => createHmac('sha256', config.authSecret).update(`dept:${id}`).digest('hex');

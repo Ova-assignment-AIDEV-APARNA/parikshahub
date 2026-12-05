@@ -58,7 +58,7 @@ components:
           items: { type: object }
 
 paths:
-  # ------------------------------------------------------------------ auth
+  # Auth
   /api/auth/login:
     post:
       tags: [auth]
@@ -75,7 +75,7 @@ paths:
         '200': { description: token, content: { application/json: { schema: { type: object, properties: { token: { type: string }, role: { type: string }, sub: { type: string } } } } } }
         '401': { description: invalid credentials }
 
-  # ---------------------------------------------------------- registration
+  # Registration
   /api/registration/applicants:
     post:
       tags: [registration]
@@ -128,7 +128,7 @@ paths:
   /api/registration/applicants/{id}/objections:
     post:
       tags: [registration]
-      summary: Object to one answer (₹100, refunded once if upheld). Closed once a shift's key is final.
+      summary: Object to one answer (Rs 100, refunded once if upheld). Closed once a shift's key is final.
       parameters: [{ $ref: '#/components/parameters/applicantId' }]
       requestBody:
         content: { application/json: { schema: { type: object, required: [shift, question, claimed], properties: { shift: { type: string }, question: { type: integer, minimum: 1, maximum: 150 }, claimed: { type: string, enum: [A, B, C, D] } } } } }
@@ -146,7 +146,7 @@ paths:
       requestBody: { content: { application/json: { schema: { type: object, properties: { imageBase64: { type: string } } } } } }
       responses: { '200': { description: new photo version } }
 
-  # ------------------------------------------------------------ allocation
+  # Allocation
   /api/allocation/allocation/runs:
     post:
       tags: [allocation]
@@ -200,7 +200,7 @@ paths:
         - { name: s, in: query, required: true, schema: { type: string }, description: signature printed in the QR }
       responses: { '200': { description: '{ valid, status, version, name (masked), centre, district, shift, reason }' }, '404': { description: unknown } }
 
-  # -------------------------------------------------------------- scanning
+  # Scanning
   /api/scanning/uploads:
     post:
       tags: [scanning]
@@ -251,7 +251,7 @@ paths:
   /api/scanning/stats:
     get: { tags: [scanning], summary: Sheets, images, uploads by status, responses: { '200': { description: ok } } }
 
-  # --------------------------------------------------------------- scoring
+  # Scoring
   /api/scoring/keys/{shift}:
     get:
       tags: [scoring]
@@ -285,7 +285,7 @@ paths:
       requestBody: { content: { application/json: { schema: { type: object, properties: { reason: { type: string } } } } } }
       responses: { '200': { description: ok } }
 
-  # --------------------------------------------------------------- results
+  # Results
   /api/results/results/{id}:
     get:
       tags: [results]
@@ -323,7 +323,7 @@ paths:
       parameters: [{ name: deptId, in: path, required: true, schema: { type: string } }, { name: applicantId, in: path, required: true, schema: { type: string } }]
       responses: { '200': { description: '{ valid, status, asOfRevision }' } }
 
-  # ---------------------------------------------------------- notification
+  # Notification
   /api/notification/notifications/{id}:
     get: { tags: [notification], summary: A candidate's notifications and delivery status per channel, parameters: [{ $ref: '#/components/parameters/applicantId' }], responses: { '200': { description: ok } } }
   /api/notification/dlr/{channel}:
@@ -337,7 +337,7 @@ paths:
   /api/notification/stats:
     get: { tags: [notification], summary: Controller - notifications by channel and status, responses: { '200': { description: ok } } }
 
-  # ----------------------------------------------- operations (every service)
+  # Operations (every service)
   /api/{service}/health:
     get: { tags: [ops], security: [], summary: Liveness and dependency checks, parameters: [{ name: service, in: path, required: true, schema: { type: string } }], responses: { '200': { description: ok }, '503': { description: degraded } } }
   /api/{service}/admin/invariants:

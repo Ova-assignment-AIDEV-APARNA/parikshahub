@@ -24,9 +24,7 @@ CREATE TABLE alloc.centres (
   cancel_reason text
 );
 --> statement-breakpoint
--- Physical seats. A seat row exists only up to the centre's capacity, and an
--- assignment must reference a seat (FK) that nobody else holds (UNIQUE), so the
--- database itself makes overfilling impossible (invariant 2).
+-- Seat rows only up to capacity; assignments reference a unique seat.
 CREATE TABLE alloc.seats (
   centre_id text NOT NULL REFERENCES alloc.centres(id),
   shift text NOT NULL CHECK (shift IN ('S1', 'S2', 'S3')),
@@ -58,7 +56,6 @@ CREATE TABLE alloc.assignments (
   UNIQUE (centre_id, shift, seat_no)
 );
 --> statement-breakpoint
--- Nobody can be seated at a cancelled centre, whatever the application code does.
 CREATE FUNCTION alloc.assignment_centre_active() RETURNS trigger AS $$
 BEGIN
   IF NOT (SELECT active FROM alloc.centres WHERE id = NEW.centre_id) THEN
@@ -97,7 +94,6 @@ CREATE TABLE alloc.admit_cards (
   UNIQUE (applicant_id, version)
 );
 --> statement-breakpoint
--- At most one card per candidate may be valid (pending or generated) at a time.
 CREATE UNIQUE INDEX one_live_card ON alloc.admit_cards (applicant_id) WHERE status <> 'invalid';
 --> statement-breakpoint
 CREATE SEQUENCE alloc.release_seq;

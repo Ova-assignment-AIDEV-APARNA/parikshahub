@@ -13,23 +13,11 @@ import { withTx, type Tx } from '../../platform/db.js';
 import { raiseAlert } from '../../platform/alerts.js';
 import { decodeBatch, decodeSheet, sha256, CorruptSheetError } from '../../domain/sheetFormat.js';
 
-// Scanning service: resumable batch uploads from district hubs, OMR reading
-// (simulated), manual review, attendance, and releasing sheets to scoring.
-// Owns schema `scan`.
-//
-// Sheet lifecycle:
-//   raw image (by content hash) -> decoded -> sheet (by serial)
-//     review              : machine could not read it; waits for a person
-//     awaiting_attendance : readable, but attendance for this candidate has not arrived yet
-//     released            : candidate present; sent to scoring (sheet.read)
-//     flagged_absent      : candidate marked absent; NOT scored, visible to the controller
-//     after_close         : arrived after the shift was closed; alert, not scored
 
 const S = 'scan';
 const SERVICE = 'scanning';
 
-// ----------------------------- sheet decisions ----------------------------
-/** Decide (again) what should happen to a candidate's sheet, given attendance. Idempotent. */
+// Sheet decisions
 async function evaluate(tx: Tx, applicantId: string, shift: string) {
   const { rows: [sh] } = await tx.query(`SELECT * FROM scan.sheets WHERE applicant_id=$1 AND shift=$2 FOR UPDATE`, [applicantId, shift]);
   if (!sh || sh.status === 'review' || sh.status === 'after_close') return;
@@ -49,13 +37,11 @@ async function evaluate(tx: Tx, applicantId: string, shift: string) {
       serial: sh.serial, applicantId, shift, centreId: sh.centre_id, responses: sh.bubbles, imageKey: `sheets/${sh.image_sha}`, imageSha: sh.image_sha, source: sh.source,
     }, { key: applicantId }));
   } else if (sh.status === 'released') {
-    // Attendance corrected to absent after the sheet went to scoring: withdraw it.
     await emit(tx, S, makeEvent('sheet.voided', 1, { serial: sh.serial, applicantId, shift, reason: 'candidate marked absent' }, { key: applicantId }));
   }
 }
 
-// --------------------------------- workers --------------------------------
-/** Split a completed upload into individual images; each new image gets its own OMR job. */
+// Workers
 async function onIngestJob(ctx: Ctx, e: Envelope) {
   const { uploadId } = e.payload as { uploadId: string };
   const { rows: [u] } = await ctx.db.query(`SELECT * FROM scan.uploads WHERE id=$1`, [uploadId]);
@@ -73,7 +59,6 @@ async function onIngestJob(ctx: Ctx, e: Envelope) {
     await raiseAlert(ctx.redis, { kind: 'batch-unreadable', uploadId, hub: u.hub_id, batch: u.batch_id, detail: String(err) });
     return;
   }
-  // Store images first (deterministic keys), then record them + jobs atomically.
   for (const img of images) await putObject(`sheets/${sha256(img)}`, img, 'application/octet-stream');
   await withTx(ctx.db, async (tx) => {
     const jobs: { type: string; payload: unknown }[] = [];
@@ -90,7 +75,6 @@ async function onIngestJob(ctx: Ctx, e: Envelope) {
   });
 }
 
-/** Read one image. A corrupt image is recorded and alerted; it never blocks other jobs. */
 async function onOmrJob(ctx: Ctx, e: Envelope) {
   const { imageSha } = e.payload as { imageSha: string };
   const { rows: [img] } = await ctx.db.query(`SELECT * FROM scan.raw_images WHERE image_sha=$1`, [imageSha]);
@@ -115,9 +99,8 @@ async function onOmrJob(ctx: Ctx, e: Envelope) {
       [h.serial, imageSha, h.applicantId, h.shift, h.centreId, h.bubbles, status, now()],
     );
     if (!ins.rowCount) {
-      // Same serial (or same candidate+shift) with different image bytes: a person must decide.
       const { rows: [ex] } = await tx.query(`SELECT image_sha, serial, bubbles, applicant_id, shift FROM scan.sheets WHERE serial=$1 OR (applicant_id=$2 AND shift=$3)`, [h.serial, h.applicantId, h.shift]);
-      // A re-scan of the same paper: different image bytes, same serial and same marks -> plain duplicate.
+      // re-scan of the same sheet
       const sameReading = ex && ex.serial === h.serial && ex.applicant_id === h.applicantId && ex.shift === h.shift && (ex.bubbles === h.bubbles || !h.readable);
       if (ex && ex.image_sha !== imageSha && sameReading) {
         await tx.query(`UPDATE scan.raw_images SET status='duplicate', duplicate_of=$2 WHERE image_sha=$1`, [imageSha, ex.serial]);
@@ -134,7 +117,7 @@ async function onOmrJob(ctx: Ctx, e: Envelope) {
   });
 }
 
-// ------------------------------- invariants -------------------------------
+// Invariants
 async function invariants(ctx: Ctx): Promise<InvariantResult[]> {
   const one = async (sql: string) => (await ctx.db.query(sql)).rows[0];
   const r = await one(`SELECT
@@ -151,13 +134,12 @@ async function invariants(ctx: Ctx): Promise<InvariantResult[]> {
   ];
 }
 
-// --------------------------------- API ------------------------------------
+// API
 export async function startApi() {
   const ctx = await bootstrap(SERVICE, S);
   const app = createApp(ctx, { invariants: () => invariants(ctx) });
   const hub = requireRole('hub', 'controller');
 
-  // 1. Start (or resume) an upload. Idempotent on (hub, batch).
   app.post('/uploads', hub, async (req, res) => {
     const b = z.object({ hubId: z.string(), batchId: z.string(), totalBytes: z.number().int().positive(), chunkSize: z.number().int().min(1024).max(8 << 20), sha256: z.string().length(64) }).parse(req.body);
     const id = randomUUID();
@@ -171,7 +153,6 @@ export async function startApi() {
     res.status(u.id === id ? 201 : 200).json({ uploadId: u.id, status: u.status, duplicate: u.id !== id, receivedChunks: chunks.map((c) => c.idx), totalChunks: Math.ceil(Number(u.total_bytes) / u.chunk_size) });
   });
 
-  // 2. Send a chunk. Idempotent: re-sending a chunk is harmless.
   app.put('/uploads/:id/chunks/:idx', hub, express.raw({ type: '*/*', limit: '16mb' }), async (req, res) => {
     const idx = Number(req.params.idx);
     const body = req.body as Buffer;
@@ -194,7 +175,6 @@ export async function startApi() {
     res.json({ uploadId: u.id, status: u.status, receivedChunks: chunks.map((c) => c.idx), totalChunks: Math.ceil(Number(u.total_bytes) / u.chunk_size), sheetCount: u.sheet_count });
   });
 
-  // 3. Complete: every chunk present -> queue for ingestion (exactly once, via status transition).
   app.post('/uploads/:id/complete', hub, async (req, res) => {
     const out = await withTx(ctx.db, async (tx) => {
       const { rows: [u] } = await tx.query(`SELECT * FROM scan.uploads WHERE id=$1 FOR UPDATE`, [req.params.id]);
@@ -213,7 +193,7 @@ export async function startApi() {
     res.json(out);
   });
 
-  // Attendance from centres: may arrive late and out of order. Higher seq wins per candidate.
+  // Higher seq wins.
   app.post('/attendance', requireRole('centre', 'hub', 'controller'), async (req, res) => {
     const b = z.object({ centreId: z.string(), shift: z.enum(config.exam.shifts), seq: z.number().int().nonnegative(), records: z.array(z.object({ applicantId: z.string(), present: z.boolean() })).max(5000) }).parse(req.body);
     let applied = 0;
@@ -258,7 +238,6 @@ export async function startApi() {
     res.json({ ok: true });
   });
 
-  /** Close a shift: from now on its sheet set is fixed and scoring may normalise it. */
   app.post('/shifts/:shift/close', requireRole('controller'), async (req, res) => {
     const shift = z.enum(config.exam.shifts).parse(req.params.shift);
     const out = await withTx(ctx.db, async (tx) => {

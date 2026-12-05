@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# Run every component as a supervised local process (no containers) against
-# local Postgres/Redis/RabbitMQ/S3. A killed component is restarted after 1s,
-# like a container with `restart: unless-stopped`. For development only;
-# docker compose is the supported way to run the platform.
-#   scripts/local-stack.sh start | stop | status
+# Runs each component as a restarting local process. Usage: start | stop | status
 set -uo pipefail
 cd "$(dirname "$0")/.."
 LOGS=.local/logs; PIDS=.local/pids; mkdir -p $LOGS $PIDS

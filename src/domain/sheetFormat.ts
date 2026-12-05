@@ -1,15 +1,7 @@
 import { createHash } from 'node:crypto';
 
-// SIMULATED OMR. We have no real scanner images, so a "sheet image" is a
-// binary blob that carries what an OMR engine would extract plus padding so
-// that it has image-like size:
-//
-//   "PHSH" | u8 version | u32 headerLen | header JSON | u32 padLen | padding | 32-byte sha256(all before)
-//
-// header = { serial, applicantId, shift, centreId, bubbles }
-// bubbles: 150 chars; A-D marked, '-' blank, '?' smudged/double-marked
-// (cannot be read by machine -> manual review).
-// A failed checksum or bad magic means the image is corrupt.
+// Simulated scan format: "PHSH" | version | header JSON | padding | sha256.
+// bubbles: A-D, '-' blank, '?' unreadable.
 
 export interface SheetHeader {
   serial: string; // pre-printed OMR serial number: the sheet's identity
@@ -44,7 +36,7 @@ export function decodeSheet(buf: Buffer): SheetHeader & { readable: boolean } {
   return { ...h, readable: !h.bubbles.includes('?') };
 }
 
-/** Batch container uploaded by hubs: u32 count | (u32 len | sheet)* */
+// Batch: u32 count, then (u32 length, sheet) pairs.
 export function encodeBatch(sheets: Buffer[]): Buffer {
   return Buffer.concat([u32(sheets.length), ...sheets.flatMap((s) => [u32(s.length), s])]);
 }
@@ -69,7 +61,7 @@ function u32(n: number) {
   return b;
 }
 
-/** Deterministic PRNG so demo data, simulators and the scenario runner repeat from a seed. */
+/** xorshift32 */
 export function rng(seed: number) {
   let s = seed >>> 0 || 1;
   return () => {

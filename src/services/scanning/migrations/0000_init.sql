@@ -20,8 +20,7 @@ CREATE TABLE scan.upload_chunks (
   PRIMARY KEY (upload_id, idx)
 );
 --> statement-breakpoint
--- Every distinct image ever received, keyed by content hash. An image that
--- arrives twice (same batch uploaded twice, or in two batches) is one row.
+-- One row per distinct image (by sha256).
 CREATE TABLE scan.raw_images (
   image_sha text PRIMARY KEY,
   upload_id uuid NOT NULL,
@@ -32,7 +31,6 @@ CREATE TABLE scan.raw_images (
   decoded_at timestamptz
 );
 --> statement-breakpoint
--- One row per physical answer sheet (pre-printed serial).
 CREATE TABLE scan.sheets (
   serial text PRIMARY KEY,
   image_sha text NOT NULL REFERENCES scan.raw_images(image_sha),

@@ -2,16 +2,8 @@ import { Redis } from 'ioredis';
 import { config } from './config.js';
 import { log } from './trace.js';
 
-// Fault injection for the scenario runner, through Redis, so it works the same
-// under docker compose and as local processes:
-//  - PUBLISH chaos {"component":"admitcard-worker","action":"kill"}
-//      -> every process of that component exits immediately (like kill -9:
-//         no graceful shutdown, unacked messages are redelivered).
-//  - SET chaos:down:<component> 1
-//      -> a (re)starting process of that component waits until the key is
-//         deleted. Together: "stop this component until I say so".
-// The container restart policy (or scripts/local-stack.sh's supervisor)
-// restarts killed processes.
+// Fault injection for tests: publish {component, action:'kill'} on 'chaos' to make a
+// component exit; set chaos:down:<component> to keep it from starting again.
 
 export async function waitWhileDown(component: string) {
   const r = new Redis(config.redisUrl, { maxRetriesPerRequest: 1 });

@@ -11,18 +11,16 @@ import { requireRole, requireSelfOr } from '../../platform/auth.js';
 import { getObject, putObject } from '../../platform/storage.js';
 import { withTx, type Tx } from '../../platform/db.js';
 import { log } from '../../platform/trace.js';
-import { allocate, relocate, assignmentsHash, checkAllocation, CapacityError, type Assignment, type Candidate, type Centre, type ShiftId } from '../../domain/allocation.js';
+import { allocate, relocate, assignmentsHash, checkAllocation, CapacityError, type Assignment, type Candidate, type Centre } from '../../domain/allocation.js';
 import { demoCentres } from '../../domain/demo.js';
 
-// Allocation service: centres, seats, allocation runs, admit cards and the
-// admit-card / QR read model. Owns schema `alloc`.
 
 const S = 'alloc';
 const SERVICE = 'allocation';
 const PRIORITY_BULK = 1;
 const PRIORITY_URGENT = 9;
 
-// ------------------------------- loading ----------------------------------
+// Loading
 async function loadCentres(db: Ctx['db'] | Tx): Promise<Centre[]> {
   const { rows } = await db.query(`SELECT * FROM alloc.centres ORDER BY id`);
   return rows.map((r) => ({ id: r.id, district: r.district, seatsPerShift: r.seats_per_shift, groundFloorSeats: r.ground_floor_seats, scribeSlots: r.scribe_slots, active: r.active }));
@@ -56,9 +54,8 @@ async function insertAssignments(tx: Tx, runId: number, as: Assignment[]) {
   }
 }
 
-// ------------------------------ read model --------------------------------
-// Redis holds what candidates and QR scanners read. It is a cache of the
-// alloc tables and can be rebuilt from them at any time (POST /admin/read-model/rebuild).
+// Read model
+// Redis cache of the alloc tables (rebuild: POST /admin/read-model/rebuild).
 const qrSig = (cardId: string) => createHmac('sha256', config.authSecret).update(`qr:${cardId}`).digest('hex').slice(0, 16);
 const mask = (name: string) => name.split(' ').map((w) => w[0] + '*'.repeat(Math.max(1, w.length - 1))).join(' ');
 
@@ -86,8 +83,7 @@ async function refreshCardReadModel(ctx: Ctx, applicantId: string) {
   await m.exec();
 }
 
-// ------------------------------ admit cards -------------------------------
-/** Supersede the candidate's live card (if any) with a new pending version. Returns new card id. */
+// Admit cards
 async function supersedeCard(tx: Tx, applicantId: string, reason: string, priority: number) {
   const { rows: [cur] } = await tx.query(`SELECT * FROM alloc.admit_cards WHERE applicant_id=$1 ORDER BY version DESC LIMIT 1 FOR UPDATE`, [applicantId]);
   if (!cur) return null; // cards not released yet: nothing to reissue
@@ -116,7 +112,7 @@ async function renderPdf(card: any, cand: any, centre: any): Promise<Buffer> {
   doc.on('data', (c) => chunks.push(c));
   const done = new Promise<void>((r) => doc.on('end', () => r()));
   doc.fontSize(18).text('Saptagiri State Recruitment Board', { align: 'center' });
-  doc.fontSize(14).text('ADMIT CARD — Written Examination 2026', { align: 'center' }).moveDown();
+  doc.fontSize(14).text('ADMIT CARD - Written Examination 2026', { align: 'center' }).moveDown();
   doc.fontSize(11);
   const lines = [
     ['Roll number', card.applicant_id],
@@ -172,7 +168,7 @@ async function onAdmitCardJob(ctx: Ctx, e: Envelope) {
   await refreshCardReadModel(ctx, card.applicant_id);
 }
 
-// ------------------------------- consumers --------------------------------
+// Consumers
 async function onApplicantEvent(ctx: Ctx, e: Envelope) {
   if (e.type === 'applicant.eligible') {
     const a = eligibleAsV2(e); // accepts v1 and v2
@@ -197,14 +193,13 @@ async function onApplicantEvent(ctx: Ctx, e: Envelope) {
         if (!rows.length) throw new Error('candidate not known yet (eligible event late); retry');
         return; // older or duplicate photo event
       }
-      // Scenario 5: only this candidate's card is regenerated, at urgent priority.
       await supersedeCard(tx, p.applicantId, 'photo updated', PRIORITY_URGENT);
     });
     await refreshCardReadModel(ctx, p.applicantId);
   }
 }
 
-// ------------------------------- invariants -------------------------------
+// Invariants
 async function invariants(ctx: Ctx): Promise<InvariantResult[]> {
   const [centres, cands, as] = await Promise.all([loadCentres(ctx.db), loadCandidates(ctx.db), loadAssignments(ctx.db)]);
   const out: InvariantResult[] = [];
@@ -214,7 +209,6 @@ async function invariants(ctx: Ctx): Promise<InvariantResult[]> {
   out.push({ id: 'INV2+3.allocation-valid', ok: errors.length === 0, detail: { errors: errors.slice(0, 20), assigned: as.length, candidates: cands.length } });
   const lastFull = runs.filter((r) => r.kind === 'full').at(-1);
   if (lastFull && !runs.some((r) => r.kind === 'relocation')) {
-    // Re-running on the same data must give the same result.
     let again = '';
     try {
       again = assignmentsHash(allocate(cands, centres));
@@ -239,7 +233,7 @@ async function invariants(ctx: Ctx): Promise<InvariantResult[]> {
   return out;
 }
 
-// --------------------------------- API ------------------------------------
+// API
 export async function startApi() {
   const ctx = await bootstrap(SERVICE, S);
   const app = createApp(ctx, {
@@ -275,7 +269,7 @@ export async function startApi() {
     res.json(rows);
   });
 
-  /** Full allocation. mode=verify recomputes and compares without writing. */
+  // mode=verify recomputes and compares without writing
   app.post('/allocation/runs', requireRole('controller'), async (req, res) => {
     const mode = req.body.mode === 'verify' ? 'verify' : 'commit';
     const result = await withTx(ctx.db, async (tx) => {
@@ -286,7 +280,7 @@ export async function startApi() {
       try {
         as = allocate(cands, centres);
       } catch (e) {
-        if (e instanceof CapacityError) throw new HttpError(422, `${e.message}: ${e.unplaced.slice(0, 5).join(', ')}…`);
+        if (e instanceof CapacityError) throw new HttpError(422, `${e.message}: ${e.unplaced.slice(0, 5).join(', ')}...`);
         throw e;
       }
       const ms = Date.now() - t0;
@@ -309,7 +303,6 @@ export async function startApi() {
     res.json(result);
   });
 
-  /** Release admit cards: one pending card + one bulk job per seated candidate. */
   app.post('/admit-cards/release', requireRole('controller'), async (_req, res) => {
     await withTx(ctx.db, (tx) => tx.query(`INSERT INTO alloc.release_state VALUES (1, $1) ON CONFLICT DO NOTHING`, [now()]));
     let total = 0;
@@ -331,7 +324,6 @@ export async function startApi() {
         return rows.map((r, i) => ({ ...r, releaseSeq: Number(seqs[i].s) }));
       });
       if (!n) break;
-      // Read model: candidates can see "queued, position N" immediately.
       const m = ctx.redis.pipeline();
       for (const r of n)
         m.set(`ac:${r.applicant_id}`, JSON.stringify({ cardId: `AC-${r.applicant_id}-v1`, status: 'pending', version: 1, centreId: r.centre_id, shift: r.shift, seatNo: r.seat_no, releaseSeq: r.releaseSeq }), 'NX');
@@ -344,7 +336,6 @@ export async function startApi() {
     res.json({ released: total, totalLiveCards: all });
   });
 
-  /** Scenario 3: a centre cancels. Only its candidates move. */
   app.post('/centres/:id/cancel', requireRole('controller'), async (req, res) => {
     const centreId = String(req.params.id);
     const moved = await withTx(ctx.db, async (tx) => {
@@ -366,7 +357,6 @@ export async function startApi() {
         `INSERT INTO alloc.runs (kind, input_hash, output_hash, candidates, moved, centre_id, reason, created_at) VALUES ('relocation',$1,$2,$3,$4,$5,$6,$7) RETURNING id`,
         [inputHash(cands, centres), assignmentsHash(after), cands.length, moves.length, centreId, req.body.reason ?? null, now()],
       );
-      // Free the old seats first, then take the new ones (UNIQUE seat constraint).
       await tx.query(`DELETE FROM alloc.assignments WHERE centre_id=$1`, [centreId]);
       await insertAssignments(tx, run.id, moves);
       for (const m of moves) {
@@ -382,7 +372,6 @@ export async function startApi() {
     res.json({ ...moved, applicants: undefined });
   });
 
-  /** Where is my admit card? Served from Redis; survives DB slowness. */
   app.get('/admit-cards/:id', requireSelfOr('id', 'controller'), async (req, res) => {
     const id = String(req.params.id);
     const [raw, stats] = await Promise.all([ctx.redis.get(`ac:${id}`), ctx.redis.hgetall('ac:stats')]);
@@ -393,7 +382,6 @@ export async function startApi() {
     res.json({
       applicantId: id,
       ...c,
-      // Approximate place in the bulk queue: cards are generated roughly in release order.
       approxPosition: c.status === 'pending' ? Math.max(1, c.releaseSeq - generated) : 0,
       progress: { generated, total },
       download: c.status === 'generated' ? `/admit-cards/${id}/pdf` : null,
@@ -408,7 +396,7 @@ export async function startApi() {
     res.type('application/pdf').send(pdf);
   });
 
-  /** Public QR check. Signature in the QR stops people enumerating card ids. */
+  // The signature stops card id enumeration.
   app.get('/verify/card/:cardId', async (req, res) => {
     const cardId = String(req.params.cardId);
     if (req.query.s !== qrSig(cardId)) throw new HttpError(404, 'unknown card');
@@ -432,7 +420,6 @@ export async function startApi() {
   });
   app.get('/admin/qr-sig/:cardId', requireRole('admin'), (req, res) => void res.json({ s: qrSig(String(req.params.cardId)) }));
 
-  // Other services get seats through this documented API (not the DB).
   app.get('/assignments', requireRole('controller', 'hub'), async (req, res) => {
     const limit = Math.min(50_000, Number(req.query.limit ?? 1000));
     const { rows } = await ctx.db.query(
@@ -458,9 +445,8 @@ export async function startWorker() {
 
 export async function startAdmitCardWorker() {
   const ctx = await bootstrap(SERVICE, S, { relay: true });
-  // prefetch is small so an urgent job queued now is picked up next, not after a big local buffer.
+  // small prefetch so urgent jobs are picked up quickly
   await ctx.broker.consume(QUEUES.admitCardJobs, (e) => onAdmitCardJob(ctx, e), { prefetch: Number(process.env.ADMITCARD_PREFETCH ?? 4) });
   log.info('admit-card worker ready');
 }
 
-export type { ShiftId };

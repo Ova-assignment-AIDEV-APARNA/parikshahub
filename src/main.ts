@@ -1,7 +1,5 @@
 import { log } from './platform/trace.js';
 
-// One image, one entrypoint: `node dist/src/main.js <component>`.
-// Each component is a separately deployable, separately scalable process.
 const components: Record<string, () => Promise<unknown>> = {
   'registration-api': async () => (await import('./services/registration/index.js')).startApi(),
   'registration-worker': async () => (await import('./services/registration/index.js')).startWorker(),

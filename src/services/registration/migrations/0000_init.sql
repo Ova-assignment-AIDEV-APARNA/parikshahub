@@ -55,8 +55,7 @@ CREATE TABLE reg.closed_objection_windows (
   closed_at timestamptz NOT NULL
 );
 --> statement-breakpoint
--- One row per refund obligation. The primary key IS the idempotency key, so an
--- obligation can be recorded at most once: OBJ-<objectionId> or DUP-<txnId>.
+-- Primary key is the idempotency key: OBJ-<objectionId> or DUP-<txnId>.
 CREATE TABLE reg.refunds (
   idempotency_key text PRIMARY KEY,
   txn_id text NOT NULL,

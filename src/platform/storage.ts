@@ -1,10 +1,7 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, CreateBucketCommand, DeleteObjectsCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, CreateBucketCommand } from '@aws-sdk/client-s3';
 import { config } from './config.js';
 import { log } from './trace.js';
 
-// Files (sheet images, upload chunks, admit-card PDFs, result snapshots) live
-// in S3-compatible object storage. Keys are deterministic, so a retried write
-// overwrites identical bytes instead of creating a second object.
 export const s3 = new S3Client({
   endpoint: config.s3.endpoint,
   region: config.s3.region,
@@ -35,22 +32,4 @@ export async function getObject(key: string): Promise<Buffer> {
   return Buffer.from(await r.Body!.transformToByteArray());
 }
 
-export async function objectExists(key: string) {
-  try {
-    await s3.send(new HeadObjectCommand({ Bucket, Key: key }));
-    return true;
-  } catch {
-    return false;
-  }
-}
 
-/** Test-only reset helper. */
-export async function deletePrefix(prefix: string) {
-  let token: string | undefined;
-  do {
-    const r = await s3.send(new ListObjectsV2Command({ Bucket, Prefix: prefix, ContinuationToken: token }));
-    const keys = (r.Contents ?? []).map((c) => ({ Key: c.Key! }));
-    if (keys.length) await s3.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects: keys } }));
-    token = r.IsTruncated ? r.NextContinuationToken : undefined;
-  } while (token);
-}

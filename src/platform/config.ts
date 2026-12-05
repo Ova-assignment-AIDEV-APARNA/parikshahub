@@ -1,5 +1,3 @@
-// All configuration comes from the environment so that every component can be
-// started, scaled and pointed at different infrastructure without code changes.
 
 const env = (k: string, d: string) => process.env[k] ?? d;
 const num = (k: string, d: number) => Number(process.env[k] ?? d);
@@ -38,16 +36,14 @@ export const config = {
     simulators: num('SIMULATORS_PORT', 4000),
     gateway: num('GATEWAY_PORT', 8080),
   },
-  // Exam constants (versioned data such as keys/normalisation live in the DB).
   exam: {
     questions: 150,
     shifts: ['S1', 'S2', 'S3'] as const,
     feePaise: 50000,
     objectionFeePaise: 10000,
   },
-  smsRatePerSec: num('SMS_RATE_PER_SEC', 100), // the vendor's limit (the simulator enforces it)
-  // What we send: 10% headroom, because our second boundaries and the vendor's
-  // never line up exactly (latency moves a send into the next second).
+  smsRatePerSec: num('SMS_RATE_PER_SEC', 100),
+  // Below the vendor limit: our one-second windows and theirs do not line up exactly.
   smsSendRatePerSec: num('SMS_SEND_RATE_PER_SEC', 90),
   waRatePerSec: num('WA_RATE_PER_SEC', 300),
   smsReceiptTimeoutMs: num('SMS_RECEIPT_TIMEOUT_MS', 120_000),

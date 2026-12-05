@@ -3,10 +3,7 @@ import fc from 'fast-check';
 import { Ctx, resetAll, seedPlatform, assignments, sendAttendance, publishProvisionalKeys, scanningSettled, CONTROLLER } from '../../scenarios/lib.js';
 import { config } from '../../src/platform/config.js';
 
-// INVARIANT 4 against the LIVE system, under randomly generated sequences of
-// hub behaviour: partial uploads, resumes, duplicate batches, re-scans of the
-// same sheets under new batch ids, in any order. Afterwards every sheet that
-// was ever sent exists exactly once and was scored exactly once.
+// INV4 against the running system with random upload sequences.
 
 const live = await fetch(`${config.urls.scanning}/health`).then((r) => r.ok, () => false);
 
@@ -56,7 +53,6 @@ describe.skipIf(!live)('INV4 (live): no sheet lost or scored twice under random 
             cands.forEach((x) => sent.add(x.applicantId));
           }
         }
-        // Hubs eventually finish every upload they started.
         for (const b of batches.values()) await c.post('sim', '/hub/resume', b);
         await scanningSettled(c);
         const stats = await c.get('scan', '/stats');

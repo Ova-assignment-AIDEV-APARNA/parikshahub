@@ -14,18 +14,12 @@ import { log } from '../../platform/trace.js';
 import { buildMerit, meritHash, type MeritRow, type SnapshotRow } from '../../domain/merit.js';
 import { demoDepartments } from '../../domain/demo.js';
 
-// Results service: revisions of the result (immutable), publication at an
-// announced minute, the lookup read model, candidate-facing explanations,
-// and signed notifications to recruiting departments. Owns schema `results`.
-//
-// The lookup path depends ONLY on Redis: scoring, the results worker and even
-// this service's Postgres can be down at peak and lookups keep working.
 
 const S = 'results';
 const SERVICE = 'results';
 const SCHEDULE_KEY = 'res:schedule'; // [{revision, publishAt}] for scheduled/live revisions
 
-// ------------------------------- staging ----------------------------------
+// Staging
 async function loadSnapshot(key: string, sha: string): Promise<SnapshotRow[]> {
   const body = (await getObject(key)).toString();
   if (createHash('sha256').update(body).digest('hex') !== sha) throw new Error(`snapshot ${key} hash mismatch`);
@@ -56,7 +50,7 @@ async function insertRows(tx: Tx, revision: number, rows: MeritRow[]) {
 
 async function onResultsComputed(ctx: Ctx, e: Envelope) {
   const p = e.payload as { normVersion: number; snapshotKey: string; snapshotSha: string; reason: string; final: boolean };
-  if (!p.final) return; // invariant 6: only results scored against final keys can ever be staged
+  if (!p.final) return;
   const snapshot = await loadSnapshot(p.snapshotKey, p.snapshotSha);
   await handleOnce(ctx.db, S, 'computed', e, async (tx) => {
     const merit = await computeMerit(tx, snapshot);
@@ -73,7 +67,7 @@ async function onResultsComputed(ctx: Ctx, e: Envelope) {
   });
 }
 
-// ------------------------------ read model --------------------------------
+// Read model
 const rowView = (r: any, name: string, dob: string) => ({
   applicantId: r.applicant_id,
   name,
@@ -91,7 +85,7 @@ const rowView = (r: any, name: string, dob: string) => ({
   trace: { sheetSerial: r.serial, keyVersion: r.key_version, normalisationVersion: r.norm_version },
 });
 
-/** Write one revision into Redis (idempotent). Done BEFORE the publish minute. */
+/** Load a revision into Redis ahead of its publish time. */
 async function warmRevision(ctx: Ctx, revision: number) {
   let after = '';
   for (;;) {
@@ -119,12 +113,8 @@ async function writeSchedule(ctx: Ctx) {
   await ctx.redis.set(SCHEDULE_KEY, JSON.stringify(rows.map((r) => ({ revision: r.revision, publishAt: new Date(r.publish_at).getTime() }))));
 }
 
-// --------------------------- going live (ticker) --------------------------
-/**
- * Visibility does NOT depend on this ticker: lookups compare the clock with
- * publishAt themselves. This only records the state change and starts the
- * notifications (candidates and departments).
- */
+// Going live (ticker)
+// Lookups check publishAt themselves; this only updates state and starts notifications.
 async function goLive(ctx: Ctx) {
   await withTx(ctx.db, async (tx) => {
     const { rows } = await tx.query(`SELECT * FROM results.revisions WHERE status='scheduled' AND publish_at <= $1 ORDER BY revision FOR UPDATE SKIP LOCKED`, [now()]);
@@ -139,7 +129,6 @@ async function goLive(ctx: Ctx) {
   });
 }
 
-/** Signed, per-department notifications: full list on first publication, changes on corrections. */
 async function queueDeptDeliveries(tx: Tx, revision: number, previous: number | null, reason: string) {
   const { rows: depts } = await tx.query(`SELECT id FROM results.departments ORDER BY id`);
   for (const d of depts) {
@@ -168,7 +157,6 @@ async function queueDeptDeliveries(tx: Tx, revision: number, previous: number | 
 async function onFanoutJob(ctx: Ctx, e: Envelope) {
   const { revision, previous, after } = e.payload as { revision: number; previous: number | null; after: string };
   await withTx(ctx.db, async (tx) => {
-    // Corrections: only candidates whose result changed are notified.
     const { rows } = previous === null
       ? await tx.query(`SELECT applicant_id, rank, normalised FROM results.result_rows WHERE revision=$1 AND applicant_id > $2 ORDER BY applicant_id LIMIT 5000`, [revision, after])
       : await tx.query(`SELECT c.applicant_id, r.rank, r.normalised FROM results.candidate_changes c JOIN results.result_rows r ON r.revision=c.revision AND r.applicant_id=c.applicant_id
@@ -185,13 +173,12 @@ async function onFanoutJob(ctx: Ctx, e: Envelope) {
 }
 
 async function dispatchDepartments(ctx: Ctx) {
-  // Oldest pending delivery per department (keeps each department's feed in order).
+  // oldest pending delivery per department, to keep order
   const { rows: heads } = await ctx.db.query(
     `SELECT DISTINCT ON (dept_id) id FROM results.dept_deliveries WHERE status='pending' AND next_attempt_at <= $1 ORDER BY dept_id, id`,
     [now()],
   );
   for (const h of heads) {
-    // Row lock while sending: two dispatcher replicas never send the same delivery at once.
     await withTx(ctx.db, async (tx) => {
       const { rows: [d] } = await tx.query(
         `SELECT d.*, x.endpoint_url, x.secret FROM results.dept_deliveries d JOIN results.departments x ON x.id=d.dept_id
@@ -227,8 +214,8 @@ async function dispatchDepartments(ctx: Ctx) {
   }
 }
 
-// ------------------------------ merit rebuild -----------------------------
-/** Scenario 18: rebuild result rows from the event history + immutable snapshots, verify against published hashes. */
+// Merit rebuild
+/** Rebuild result rows from result.staged events and snapshots, and compare hashes. */
 async function rebuildMerit(ctx: Ctx) {
   const { rows: staged } = await ctx.db.query(`SELECT envelope FROM results.outbox WHERE routing_key='result.staged.v1' ORDER BY seq`);
   const { rows: published } = await ctx.db.query(`SELECT envelope FROM results.outbox WHERE routing_key='result.published.v1' ORDER BY seq`);
@@ -248,7 +235,7 @@ async function rebuildMerit(ctx: Ctx) {
   return report;
 }
 
-// ------------------------------- invariants -------------------------------
+// Invariants
 async function invariants(ctx: Ctx): Promise<InvariantResult[]> {
   const { rows: revs } = await ctx.db.query(`SELECT * FROM results.revisions ORDER BY revision`);
   const bad: unknown[] = [];
@@ -276,7 +263,7 @@ async function invariants(ctx: Ctx): Promise<InvariantResult[]> {
   ];
 }
 
-// --------------------------------- API ------------------------------------
+// API
 let scheduleCache: { revision: number; publishAt: number }[] = [];
 
 export async function startApi() {
@@ -289,7 +276,6 @@ export async function startApi() {
       scheduleCache = [];
     },
   });
-  // Keep the schedule in memory, refreshed from Redis; lookups never touch Postgres.
   const refresh = async () => {
     try {
       const s = await ctx.redis.get(SCHEDULE_KEY);
@@ -310,7 +296,6 @@ export async function startApi() {
 
   app.get('/revisions', requireRole('controller'), async (_req, res) => void res.json((await ctx.db.query(`SELECT revision, norm_version, reason, status, publish_at, published_at, merit_hash, candidates FROM results.revisions ORDER BY revision`)).rows));
 
-  /** Schedule a staged revision for an exact publication minute. */
   app.post('/publications', requireRole('controller'), async (req, res) => {
     const b = z.object({ revision: z.number().int(), publishAt: z.string() }).parse(req.body);
     const at = new Date(b.publishAt);
@@ -323,7 +308,6 @@ export async function startApi() {
       if (prev && prev.revision > r.revision) throw new HttpError(409, 'a newer revision is already scheduled or live');
       if (!prev && at.getTime() <= nowMs()) throw new HttpError(400, 'first publication must be scheduled for a future minute');
       if (prev) {
-        // A correction: record, per candidate, exactly what changed and why (invariant 7).
         await tx.query(
           `INSERT INTO results.candidate_changes (revision, applicant_id, prev_revision, before, after, reason)
            SELECT $1, a.applicant_id, $2,
@@ -345,7 +329,7 @@ export async function startApi() {
     res.json(out);
   });
 
-  /** Result lookup. Auth: candidate token, or roll number + date of birth (no dependency on the login service). */
+  // Candidate token, or roll number + dob. Redis only.
   app.get('/results/:id', async (req, res) => {
     const id = String(req.params.id);
     const tokenOk = req.auth && (req.auth.role === 'admin' || (req.auth.role === 'candidate' && req.auth.sub === id));
@@ -360,7 +344,6 @@ export async function startApi() {
     if (!raw) return void res.status(404).json({ error: 'no result for this roll number' });
     const row = JSON.parse(raw);
     if (!tokenOk && req.query.dob !== row.dob) return void res.status(404).json({ error: 'no result for this roll number' }); // same answer: no enumeration
-    // Revision history visible to the candidate: every correction that changed their result.
     const history = [];
     for (const v of visible.slice(1)) {
       const c = await ctx.redis.hget('res:changes', `${id}:${v.revision}`);
@@ -370,7 +353,6 @@ export async function startApi() {
     res.set('cache-control', 'private, max-age=30').json({ status: 'published', revision: cur.revision, revisionInfo: revInfo ? JSON.parse(revInfo) : null, ...row, dob: undefined, corrections: history });
   });
 
-  /** Public QR check for a selection letter. */
   app.get('/verify/selection/:deptId/:applicantId', async (req, res) => {
     const t = nowMs();
     const visible = scheduleCache.filter((s) => s.publishAt <= t);
@@ -390,7 +372,6 @@ export async function startApi() {
     res.json({ revision: live.revision, selected: rows });
   });
 
-  /** Pull feed: a department that was down can catch up from its last seen id. */
   app.get('/departments/:id/feed', requireRole('department', 'controller'), async (req, res) => {
     if (req.auth!.role === 'department' && req.auth!.sub !== req.params.id) throw new HttpError(403, 'forbidden');
     const { rows } = await ctx.db.query(`SELECT id, delivery_key, payload, status, created_at FROM results.dept_deliveries WHERE dept_id=$1 AND id > $2 ORDER BY id`, [req.params.id, Number(req.query.after ?? 0)]);

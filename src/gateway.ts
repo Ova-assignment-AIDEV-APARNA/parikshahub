@@ -6,9 +6,6 @@ import { config } from './platform/config.js';
 import { log } from './platform/trace.js';
 import { traceMiddleware } from './platform/runtime.js';
 
-// Edge gateway: the single public entry point. Serves the React UI and
-// forwards /api/<service>/... to each service, adding a trace ID if absent.
-// It holds no state and does no auth itself (services verify tokens).
 
 export async function startGateway() {
   const app = express();
@@ -35,7 +32,6 @@ export async function startGateway() {
     });
   app.use('/api/auth', proxy(`${config.urls.registration}/auth`));
   for (const [name, url] of Object.entries(config.urls)) app.use(`/api/${name}`, proxy(url));
-  // Public QR targets
   app.use('/verify/card', proxy(`${config.urls.allocation}/verify/card`));
   app.use('/verify/selection', proxy(`${config.urls.results}/verify/selection`));
   app.get('/healthz', (_q, r) => void r.json({ ok: true }));

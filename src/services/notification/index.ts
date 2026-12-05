@@ -8,17 +8,6 @@ import { requireRole, requireSelfOr } from '../../platform/auth.js';
 import { withTx } from '../../platform/db.js';
 import { log } from '../../platform/trace.js';
 
-// Notification service: SMS and WhatsApp with a delivery ledger.
-//  - Every notification has a business key (e.g. result:r1:A0000042).
-//  - (key, channel) is unique: at most one send per channel. The vendors are
-//    also given clientMsgId = key:channel, so a crash between "vendor
-//    accepted" and "we recorded it" cannot produce a second message.
-//  - SMS is the default channel. The SMS vendor drops ~2% silently, so an SMS
-//    without a delivery receipt after SMS_RECEIPT_TIMEOUT_MS is treated as
-//    not delivered and the same key is sent on WhatsApp (a different channel).
-//  - A global rate limit (Redis, shared by all sms-worker replicas) keeps us
-//    under the vendor's 100/s; excess work waits in the queue (back-pressure).
-// Owns schema `notif`.
 
 const S = 'notif';
 const SERVICE = 'notification';
@@ -38,7 +27,6 @@ function render(template: string, data: any, name: string) {
 }
 
 async function onRecipient(ctx: Ctx, e: Envelope) {
-  // Deliberately still a v1 consumer (scenario 17). It reads v1 even if the producer moves on.
   const a = eligibleAsV1(e);
   await handleOnce(ctx.db, S, 'recipients', e, async (tx) => {
     await tx.query(`INSERT INTO notif.recipients VALUES ($1,$2,$3) ON CONFLICT (applicant_id) DO UPDATE SET phone=EXCLUDED.phone`, [a.applicantId, a.name, a.phone]);
@@ -59,7 +47,7 @@ async function onRequest(ctx: Ctx, e: Envelope) {
   });
 }
 
-/** Global token bucket shared by every replica: at most `rate` sends per wall-clock second. */
+/** Rate limit shared across replicas (per second). */
 async function acquire(ctx: Ctx, channel: Channel, rate: number) {
   for (;;) {
     const sec = Math.floor(Date.now() / 1000);
@@ -92,7 +80,7 @@ async function onSend(ctx: Ctx, channel: Channel, e: Envelope) {
   );
 }
 
-/** SMS with no receipt in time: assume not delivered, send the same key on WhatsApp. */
+/** No SMS receipt in time -> send on WhatsApp. */
 async function sweepUnconfirmed(ctx: Ctx) {
   const cutoff = new Date(nowMs() - config.smsReceiptTimeoutMs);
   for (;;) {
@@ -135,12 +123,10 @@ async function invariants(ctx: Ctx): Promise<InvariantResult[]> {
 export async function startApi() {
   const ctx = await bootstrap(SERVICE, S);
   const app = createApp(ctx, { invariants: () => invariants(ctx) });
-  // Delivery receipts from vendors (WhatsApp receipts can arrive late; that is fine).
   app.post('/dlr/:channel', async (req, res) => {
     const channel = req.params.channel === 'whatsapp' ? 'whatsapp' : 'sms';
     const key = String(req.body.clientMsgId ?? '').replace(/:(sms|whatsapp)$/, '');
-    // A receipt can beat our own "sent" update (vendor is fast, our DB is busy): accept it from 'queued' too.
-    // A late SMS receipt after fallback still marks the SMS delivered (status was 'unconfirmed').
+    // the receipt can arrive before we mark the row sent
     await ctx.db.query(
       `UPDATE notif.notifications SET status='delivered', delivered_at=$3, sent_at=coalesce(sent_at,$3) WHERE key=$1 AND channel=$2 AND status IN ('queued','sent','unconfirmed')`,
       [key, channel, now()],

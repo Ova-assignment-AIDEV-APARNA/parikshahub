@@ -1,4 +1,3 @@
--- Answer keys are versioned DATA. A new version never overwrites an old one.
 CREATE TABLE score.answer_keys (
   shift text NOT NULL,
   version int NOT NULL,
@@ -24,7 +23,6 @@ CREATE TABLE score.sheets (
 --> statement-breakpoint
 CREATE INDEX sheets_shift ON score.sheets (shift);
 --> statement-breakpoint
--- A sheet is scored at most once per key version (invariant 4).
 CREATE TABLE score.scores (
   serial text NOT NULL REFERENCES score.sheets(serial),
   key_version int NOT NULL,
@@ -44,8 +42,7 @@ CREATE TABLE score.shift_closures (
   closed_at timestamptz NOT NULL
 );
 --> statement-breakpoint
--- Normalisation runs are versioned data too. `fingerprint` identifies the
--- exact inputs, so the same inputs never produce two versions.
+-- fingerprint identifies the inputs of a normalisation run.
 CREATE TABLE score.normalisations (
   version serial PRIMARY KEY,
   fingerprint text NOT NULL UNIQUE,

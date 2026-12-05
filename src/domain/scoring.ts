@@ -1,5 +1,3 @@
-// Scoring and normalisation are pure functions of versioned DATA: an answer
-// key version and the set of raw scores. Nothing here reads the clock or the DB.
 
 export type Option = 'A' | 'B' | 'C' | 'D';
 export interface KeyEntry {
@@ -8,7 +6,6 @@ export interface KeyEntry {
 }
 export type AnswerKey = KeyEntry[];
 
-/** responses: one char per question: A-D, '-' blank. */
 export interface RawScore {
   raw: number;
   correct: number;
@@ -17,8 +14,7 @@ export interface RawScore {
   dropped: number;
 }
 
-// Marks are computed in quarter-marks (integers) to avoid float drift,
-// then converted: +1 = 4, -0.25 = -1.
+// Work in quarter marks to avoid float drift.
 export function scoreSheet(responses: string, key: AnswerKey): RawScore {
   if (responses.length !== key.length) throw new Error(`responses length ${responses.length} != key length ${key.length}`);
   let q = 0;
@@ -49,7 +45,7 @@ export function scoreSheet(responses: string, key: AnswerKey): RawScore {
   return { raw: q / 4, correct, wrong, blank, dropped };
 }
 
-/** Per-question explanation of how a key revision changed one candidate's marks. */
+/** Questions whose marks changed between two key versions. */
 export function explainKeyChange(responses: string, oldKey: AnswerKey, newKey: AnswerKey) {
   const changes: { question: number; marked: string; before: number; after: number; why: string }[] = [];
   const mark = (r: string, k: KeyEntry) => (k.dropped ? 1 : r === '-' ? 0 : k.accept.includes(r as Option) ? 1 : -0.25);
@@ -69,8 +65,7 @@ export function explainKeyChange(responses: string, oldKey: AnswerKey, newKey: A
 }
 
 export const round2 = (x: number) => {
-  // Round half away from zero at 2 dp, robust to binary representation
-  // (e.g. 1.005 -> 1.01).
+  // Half away from zero; epsilon handles cases like 1.005.
   const s = Math.sign(x) || 1;
   return (s * Math.round(Math.abs(x) * 100 + 1e-9)) / 100;
 };
@@ -106,11 +101,7 @@ export function normalisationParams(rawByShift: Record<string, number[]>): Norma
   return { perShift, overall: stats(all) };
 }
 
-/**
- * normalised = (raw − shift mean) ÷ shift SD × overall SD + overall mean, rounded to 2 dp.
- * Decision: if a shift's SD is 0 (everyone scored the same), every candidate in
- * it gets the overall mean (the z-score is defined as 0).
- */
+// (raw - shift mean) / shift SD * overall SD + overall mean. SD 0 -> overall mean.
 export function normalise(raw: number, shift: string, p: NormalisationParams): number {
   const s = p.perShift[shift];
   if (!s) throw new Error(`no normalisation stats for shift ${shift}`);
@@ -125,12 +116,7 @@ export interface MeritInput {
   dob: string; // YYYY-MM-DD
 }
 
-/**
- * Merit order: normalised marks (desc), then fewer wrong answers, then earlier
- * date of birth. Decision: a final tie (same date of birth) is broken by
- * applicant id so the order is total and reproducible. Equal candidates still
- * receive distinct ranks; this is documented as an open question.
- */
+// Normalised desc, fewer wrong, earlier DOB, then applicant id.
 export function meritCompare(a: MeritInput, b: MeritInput) {
   return b.normalised - a.normalised || a.wrong - b.wrong || (a.dob < b.dob ? -1 : a.dob > b.dob ? 1 : 0) || (a.applicantId < b.applicantId ? -1 : a.applicantId > b.applicantId ? 1 : 0);
 }
@@ -139,7 +125,6 @@ export function rankMerit<T extends MeritInput>(rows: T[]): (T & { rank: number 
   return [...rows].sort(meritCompare).map((r, i) => ({ ...r, rank: i + 1 }));
 }
 
-/** Upheld objection: the claimed answer is now accepted, or the question was dropped. */
 export function objectionUpheld(claimed: string, oldEntry: KeyEntry, newEntry: KeyEntry) {
   if (newEntry.dropped) return true;
   return newEntry.accept.includes(claimed as Option) && !oldEntry.accept.includes(claimed as Option);

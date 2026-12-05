@@ -10,7 +10,7 @@
     "rootDir": ".",
     "resolveJsonModule": true,
     "sourceMap": true,
-    "noUnusedLocals": false
+    "noUnusedLocals": true
   },
   "include": ["src/**/*.ts", "scenarios/**/*.ts", "load/**/*.ts"]
 }

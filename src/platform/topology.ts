@@ -1,7 +1,4 @@
-// The single source of truth for exchanges, queues and bindings. Every process
-// declares the whole topology at start-up (declarations are idempotent), so a
-// message is never published to a queue that does not exist yet.
-// docs/events.md is the human-readable version of this file.
+// Exchanges, queues and bindings. Declared by every process on start-up.
 
 export const EVENTS_EXCHANGE = 'events';
 
@@ -37,7 +34,7 @@ export const QUEUES: Record<string, QueueDef> = {
   resultsApplicants: { name: 'results.applicants', bindings: ['applicant.eligible.v1', 'applicant.eligible.v2'] },
   resultsComputed: { name: 'results.computed', bindings: ['results.computed.v1'] },
   resultFanoutJobs: { name: 'jobs.result-fanout' },
-  // notification — deliberately a v1-only consumer (scenario 17: old version still running)
+  // notification (still consumes v1 only)
   notifRecipients: { name: 'notification.recipients', bindings: ['applicant.eligible.v1'] },
   notifRequests: { name: 'notification.requests', bindings: ['notification.requested.v1'] },
   smsJobs: { name: 'jobs.sms' },

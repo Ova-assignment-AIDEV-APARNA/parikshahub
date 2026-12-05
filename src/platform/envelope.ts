@@ -2,16 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { currentTraceId, component } from './trace.js';
 import { now } from './clock.js';
 
-/**
- * Every message on the broker is an Envelope. The routing key is
- * `<type>.v<version>`, so consumers bind to the versions they understand.
- *
- * Versioning rule (see docs/events.md): a producer that changes a payload
- * shape publishes BOTH the old and new version of each event, with the SAME
- * envelope id, for as long as old consumers exist. A consumer bound to both
- * versions dedupes by id in its inbox, and upcasts older payloads to the
- * newest shape it knows. Old consumers keep receiving the old version.
- */
+// Routing key is <type>.v<version>. When a payload shape changes, the producer
+// publishes both versions with the same id until old consumers are gone.
 export interface Envelope<P = any> {
   id: string;
   type: string;
@@ -38,9 +30,7 @@ export function makeEvent<P>(type: string, version: number, payload: P, opts: { 
 
 export const routingKey = (e: Pick<Envelope, 'type' | 'version'>) => `${e.type}.v${e.version}`;
 
-// ---------------------------------------------------------------------------
-// applicant.eligible: v1 -> v2 (scenario 17)
-// ---------------------------------------------------------------------------
+// applicant.eligible v1 <-> v2
 export interface ApplicantEligibleV1 {
   applicantId: string;
   name: string;
@@ -85,20 +75,18 @@ export const toEligibleV1 = (v2: ApplicantEligibleV2): ApplicantEligibleV1 => ({
   photoVersion: v2.photo.version,
 });
 
-/** Normalise any known version of applicant.eligible to the v2 shape. */
 export function eligibleAsV2(e: Envelope): ApplicantEligibleV2 {
   if (e.version === 2) return e.payload as ApplicantEligibleV2;
   if (e.version === 1) return toEligibleV2(e.payload as ApplicantEligibleV1);
   throw new UnknownVersionError(e);
 }
-/** Normalise any known version to v1 (used by consumers still written against v1). */
 export function eligibleAsV1(e: Envelope): ApplicantEligibleV1 {
   if (e.version === 1) return e.payload as ApplicantEligibleV1;
   if (e.version === 2) return toEligibleV1(e.payload as ApplicantEligibleV2);
   throw new UnknownVersionError(e);
 }
 
-/** A version newer than this consumer knows: not retryable, goes to the DLQ with an alert. */
+/** Unknown (newer) version: not retryable. */
 export class UnknownVersionError extends Error {
   readonly permanent = true;
   constructor(e: Envelope) {
@@ -106,7 +94,7 @@ export class UnknownVersionError extends Error {
   }
 }
 
-/** Marker for errors that retrying cannot fix (sent straight to the DLQ). */
+/** Errors that go straight to the DLQ. */
 export class PermanentError extends Error {
   readonly permanent = true;
 }

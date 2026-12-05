@@ -1,22 +1,7 @@
 import { createHash } from 'node:crypto';
 
-// Seat allocation is a PURE function of its input, so running it again on the
-// same data gives exactly the same result (invariant 3). No randomness, no
-// clock, no iteration over unordered maps without sorting.
-//
-// Rules (see docs/solution.md, "Allocation"):
-//  1. Candidates needing a ground-floor seat (any accessibility need) are
-//     placed first, in application order. Meeting accessibility needs takes
-//     precedence over application time; the brief says needs "must be met".
-//  2. Everyone else is placed in application order (appliedAt, then id).
-//  3. For each candidate, preferences are tried in order. Within a district
-//     the (centre, shift) with the most free seats is chosen (ties: shift,
-//     then centre id), which keeps shifts and centres balanced.
-//  4. If all three preferred districts are full, the candidate is placed in
-//     the first district (by id) with space and flagged outsidePreference.
-//     Every eligible candidate gets exactly one seat, or the whole run fails.
-//  5. Seats are numbered: ground floor 1..g, upper floors g+1..capacity.
-//     Regular candidates take upper-floor seats first.
+// Deterministic: same input -> same output. Accessibility candidates first, then
+// by application time; preferences in order; most free seats wins within a district.
 
 export const SHIFTS = ['S1', 'S2', 'S3'] as const;
 export type ShiftId = (typeof SHIFTS)[number];
@@ -97,7 +82,6 @@ class SeatMap {
     this.districts = [...this.byDistrict.keys()].sort();
   }
 
-  /** Reduce scribe capacity for scribe candidates already seated. */
   useScribe(centreId: string, shift: ShiftId) {
     for (const slots of this.byDistrict.values())
       for (const s of slots) if (s.centre.id === centreId && s.shift === shift) s.scribeLeft--;
@@ -113,7 +97,6 @@ class SeatMap {
       const f = needsGround(c) ? freeGround(s) : free(s);
       if (f <= 0) continue;
       if (c.scribe && s.scribeLeft <= 0) continue;
-      // strictly greater keeps the first slot in (centre id, shift) order on ties
       if (f > bestFree) {
         best = s;
         bestFree = f;
@@ -152,7 +135,6 @@ function place(map: SeatMap, c: Candidate, preferShift?: ShiftId): Assignment | 
   return undefined;
 }
 
-/** Full allocation from scratch. */
 export function allocate(candidates: Candidate[], centres: Centre[]): Assignment[] {
   const map = new SeatMap(centres);
   const out: Assignment[] = [];
@@ -166,12 +148,7 @@ export function allocate(candidates: Candidate[], centres: Centre[]): Assignment
   return out;
 }
 
-/**
- * Centre cancellation: move ONLY the candidates seated at `cancelledCentreId`.
- * Everyone else keeps their seat. Each moved candidate keeps their shift if
- * any preferred district has room in it (so their exam time does not change),
- * otherwise any shift in a preferred district, otherwise anywhere.
- */
+/** Move only the cancelled centre's candidates, keeping their shift where possible. */
 export function relocate(current: Assignment[], centres: Centre[], cancelledCentreId: string, candidates: Map<string, Candidate>): Assignment[] {
   const centresAfter = centres.map((c) => (c.id === cancelledCentreId ? { ...c, active: false } : c));
   const staying = current.filter((a) => a.centreId !== cancelledCentreId);
@@ -197,7 +174,6 @@ export function assignmentsHash(as: Assignment[]): string {
   return createHash('sha256').update(lines.join('\n')).digest('hex');
 }
 
-/** Checks used by tests and the live invariant endpoint. */
 export function checkAllocation(as: Assignment[], centres: Centre[], candidates: Map<string, Candidate>): string[] {
   const errors: string[] = [];
   const byCentre = new Map(centres.map((c) => [c.id, c]));

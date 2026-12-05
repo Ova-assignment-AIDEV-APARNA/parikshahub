@@ -1,11 +1,4 @@
-# ParikshaHub — the whole platform, infrastructure, simulators and demo data.
-#   docker compose up -d --build                     # everything, with demo data
-#   docker compose up -d --scale admitcard-worker=4  # scale any worker
-#   docker compose kill omr-worker                   # kill one component, watch the rest cope
-#   docker compose run --rm tools npm test           # unit + property tests
-#   docker compose run --rm tools npm run scenario -- --scenario all --seed 42
-#   docker compose run --rm tools npm run load -- --prepare
-# UI + API gateway: http://localhost:8080 · RabbitMQ UI: http://localhost:15672 · MinIO: http://localhost:9001
+# UI + API gateway: http://localhost:8080 | RabbitMQ UI: http://localhost:15672 | MinIO: http://localhost:9001
 
 x-app: &app
   build: .
@@ -30,7 +23,6 @@ x-app: &app
     NOTIFICATION_URL: http://notification-api:3006
     SIMULATORS_URL: http://simulators:4000
     ALLOW_RESET: ${ALLOW_RESET:-true}
-    # Demo-friendly timers (production values in docs/operations.md)
     SMS_RECEIPT_TIMEOUT_MS: ${SMS_RECEIPT_TIMEOUT_MS:-8000}
     PENDING_PAYMENT_RECHECK_MS: ${PENDING_PAYMENT_RECHECK_MS:-3000}
     LOG_LEVEL: ${LOG_LEVEL:-info}
@@ -41,7 +33,7 @@ x-app: &app
     minio: { condition: service_healthy }
 
 services:
-  # ---------------------------------------------------------------- infra
+  # Infra
   postgres:
     image: postgres:16-alpine
     command: ["postgres", "-c", "max_connections=600", "-c", "shared_buffers=256MB"]
@@ -67,10 +59,10 @@ services:
     volumes: [miniodata:/data]
     healthcheck: { test: ["CMD", "mc", "ready", "local"], interval: 3s, timeout: 5s, retries: 30 }
 
-  # ----------------------------------------------------------- simulators
+  # Simulators
   simulators: { <<: *app, command: ["simulators"] }
 
-  # ------------------------------------------------------------- services
+  # Services
   registration-api: { <<: *app, command: ["registration-api"], healthcheck: { test: ["CMD", "wget", "-qO-", "http://localhost:3001/health"], interval: 3s, retries: 40 } }
   registration-worker: { <<: *app, command: ["registration-worker"], depends_on: { <<: *deps, registration-api: { condition: service_healthy } } }
   allocation-api: { <<: *app, command: ["allocation-api"], healthcheck: { test: ["CMD", "wget", "-qO-", "http://localhost:3002/health"], interval: 3s, retries: 40 } }
@@ -89,7 +81,7 @@ services:
   sms-worker: { <<: *app, command: ["sms-worker"], depends_on: { <<: *deps, notification-api: { condition: service_healthy } } }
   whatsapp-worker: { <<: *app, command: ["whatsapp-worker"], depends_on: { <<: *deps, notification-api: { condition: service_healthy } } }
 
-  # ------------------------------------------------------- edge + demo data
+  # Edge + demo data
   gateway:
     <<: *app
     command: ["gateway"]
@@ -102,7 +94,7 @@ services:
     environment: { <<: *env, SEED_APPLICANTS: "${SEED_APPLICANTS:-5000}" }
     depends_on: { registration-api: { condition: service_healthy }, allocation-api: { condition: service_healthy }, results-api: { condition: service_healthy } }
 
-  # ------------------------------------------- tests, scenario runner, load test
+  # Tests, scenario runner, load test
   tools:
     <<: *app
     restart: "no"

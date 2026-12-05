@@ -13,8 +13,6 @@ import { applyStatus, canStartAttempt, type Attempt, type GatewayStatus } from '
 import { objectionUpheld, type KeyEntry } from '../../domain/scoring.js';
 import { demoApplicants, DISTRICTS } from '../../domain/demo.js';
 
-// Registration service: applicants, exam fees, answer-key objections and
-// their refunds. Owns schema `reg`. Talks to the payment gateway.
 
 const S = 'reg';
 const SERVICE = 'registration';
@@ -26,7 +24,6 @@ async function emitVersions(ctx: Ctx): Promise<number[]> {
   return v.split(',').map(Number).filter(Boolean);
 }
 
-/** Announce that an applicant may sit the exam. Dual-published during the v1->v2 transition. */
 async function emitEligible(ctx: Ctx, tx: Tx, a: any) {
   const v1: ApplicantEligibleV1 = {
     applicantId: a.id,
@@ -62,9 +59,7 @@ const fmtApplicant = (a: any) => ({
   status: a.status,
 });
 
-// ---------------------------------------------------------------------------
 // Payments
-// ---------------------------------------------------------------------------
 
 async function gatewayStatus(orderId: string): Promise<GatewayStatus> {
   try {
@@ -75,17 +70,15 @@ async function gatewayStatus(orderId: string): Promise<GatewayStatus> {
     if (r.json.status === 'failed') return { status: 'failed' };
     return { status: 'pending' };
   } catch {
-    return { status: 'pending' }; // gateway timeout: we know nothing new
+    return { status: 'pending' };
   }
 }
 
-/** Query the gateway for the truth about an order and apply it. Idempotent. */
 export async function reconcile(ctx: Ctx, orderId: string) {
   const status = await gatewayStatus(orderId);
   return withTx(ctx.db, async (tx) => {
     const { rows: [att] } = await tx.query(`SELECT * FROM reg.payment_attempts WHERE order_id=$1`, [orderId]);
     if (!att) return null;
-    // Lock every attempt for the same purpose/ref so two reconciles cannot both "capture first".
     const { rows: all } = await tx.query(
       `SELECT * FROM reg.payment_attempts WHERE purpose=$1 AND ref_id=$2 ORDER BY attempt_no FOR UPDATE`,
       [att.purpose, att.ref_id],
@@ -93,7 +86,7 @@ export async function reconcile(ctx: Ctx, orderId: string) {
     const me = all.find((r) => r.order_id === orderId)!;
     const others: Attempt[] = all.filter((r) => r.order_id !== orderId).map((r) => ({ orderId: r.order_id, status: r.status, txnId: r.txn_id }));
     let effective = status;
-    // An order the gateway never heard of, after 10 minutes, is a failed attempt.
+    // unknown to the gateway after 10 minutes -> failed
     if (status.status === 'unknown' && nowMs() - new Date(me.created_at).getTime() > 10 * 60_000) effective = { status: 'failed' };
     const { next, action } = applyStatus({ orderId, status: me.status, txnId: me.txn_id }, others, effective);
     if (next.status !== me.status || next.txnId !== me.txn_id) {
@@ -127,7 +120,6 @@ async function createRefund(tx: Tx, key: string, txnId: string, applicantId: str
 
 async function startAttempt(ctx: Ctx, purpose: 'EXAM_FEE' | 'OBJECTION', refId: string, applicantId: string, amount: number) {
   const created = await withTx(ctx.db, async (tx) => {
-    // Serialise attempt creation per purpose/ref.
     await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`${purpose}:${refId}`]);
     const { rows } = await tx.query(`SELECT order_id, status, txn_id FROM reg.payment_attempts WHERE purpose=$1 AND ref_id=$2 ORDER BY attempt_no`, [purpose, refId]);
     const open = rows.find((r) => r.status === 'created' || r.status === 'pending');
@@ -142,8 +134,7 @@ async function startAttempt(ctx: Ctx, purpose: 'EXAM_FEE' | 'OBJECTION', refId: 
     );
     return { orderId, reused: false };
   });
-  // Register the order with the gateway. If this call times out, the attempt
-  // stays 'created' and the reconciler resolves it by status query.
+  // On timeout the attempt stays open and the reconciler resolves it.
   const r = await callService(`${GW()}/orders`, {
     body: { orderId: created.orderId, amount, ref: applicantId, callbackUrl: `${config.urls.registration}/payments/callback` },
   }).catch((e) => ({ ok: false, status: 0, json: String(e) }));
@@ -151,9 +142,7 @@ async function startAttempt(ctx: Ctx, purpose: 'EXAM_FEE' | 'OBJECTION', refId: 
   return { orderId: created.orderId, gatewayAccepted: r.ok, payUrl: `${config.urls.simulators}/gw/orders/${created.orderId}/pay` };
 }
 
-// ---------------------------------------------------------------------------
 // Objections and refunds
-// ---------------------------------------------------------------------------
 
 async function onKeyRevised(ctx: Ctx, e: Envelope) {
   const p = e.payload as { shift: string; version: number; final: boolean; previous: KeyEntry[]; entries: KeyEntry[] };
@@ -177,19 +166,15 @@ async function onRefundJob(ctx: Ctx, e: Envelope) {
   const { key } = e.payload as { key: string };
   const { rows: [r] } = await ctx.db.query(`SELECT * FROM reg.refunds WHERE idempotency_key=$1`, [key]);
   if (!r || r.status === 'done') return;
-  // The gateway dedupes on idempotencyKey, so a retry after a crash cannot refund twice.
   const res = await callService(`${GW()}/refunds`, { body: { idempotencyKey: key, txnId: r.txn_id, amount: r.amount } });
   if (!res.ok) throw new Error(`gateway refund failed: ${res.status}`);
   await ctx.db.query(`UPDATE reg.refunds SET status='done', gateway_refund_id=$2, done_at=$3 WHERE idempotency_key=$1 AND status='pending'`, [key, res.json.refundId, now()]);
 }
 
-// ---------------------------------------------------------------------------
-// Invariants (checked by the scenario runner via GET /admin/invariants)
-// ---------------------------------------------------------------------------
+// Invariants
 
 async function invariants(ctx: Ctx): Promise<InvariantResult[]> {
   const q = async (sql: string) => (await ctx.db.query(sql)).rows;
-  // Captures net of duplicate-capture refunds must be <= 1 per fee/objection.
   const doubleCaptured = await q(`
     WITH cap AS (SELECT purpose, ref_id, txn_id FROM reg.payment_attempts WHERE status='captured')
     SELECT purpose, ref_id, count(*)::int AS captured, count(r.idempotency_key)::int AS dup_refunds
@@ -216,9 +201,7 @@ async function invariants(ctx: Ctx): Promise<InvariantResult[]> {
   ];
 }
 
-// ---------------------------------------------------------------------------
 // HTTP API
-// ---------------------------------------------------------------------------
 
 const RegisterBody = z.object({
   name: z.string().min(1).max(200),
@@ -234,7 +217,6 @@ export async function startApi() {
   const ctx = await bootstrap(SERVICE, S);
   const app = createApp(ctx, { invariants: () => invariants(ctx) });
 
-  // Login for every role (the gateway forwards /api/auth here).
   app.post('/auth/login', async (req, res) => {
     const { username, password, applicantId, dob } = req.body ?? {};
     if (applicantId) {
@@ -279,7 +261,7 @@ export async function startApi() {
     res.json(await startAttempt(ctx, 'EXAM_FEE', a.id, a.id, config.exam.feePaise));
   });
 
-  // Gateway callback: verify signature, record it, then ask the gateway for the truth.
+  // The callback only triggers a status query.
   app.post('/payments/callback', async (req, res) => {
     const ts = req.header('x-gw-timestamp') ?? '';
     const sig = req.header('x-gw-signature') ?? '';
@@ -330,7 +312,6 @@ export async function startApi() {
     res.json(out);
   });
 
-  // Demo / scenario seeding: bulk applicants, already paid or waived.
   app.post('/admin/seed', requireRole('admin'), async (req, res) => {
     const count = Number(req.body.count ?? 1000);
     const seed = Number(req.body.seed ?? 1);
@@ -372,8 +353,6 @@ export async function startWorker() {
   const ctx = await bootstrap(SERVICE, S);
   await ctx.broker.consume(QUEUES.regKeyRevisions, (e) => onKeyRevised(ctx, e));
   await ctx.broker.consume(QUEUES.refundJobs, (e) => onRefundJob(ctx, e), { prefetch: 5 });
-  // Reconciler: any attempt still open after the re-check interval is resolved
-  // by status query. This is what rescues a payment whose callback never came.
   every(2000, 'payment-reconciler', async () => {
     const { rows } = await ctx.db.query(
       `SELECT order_id FROM reg.payment_attempts WHERE status IN ('created','pending') AND updated_at < $1 ORDER BY updated_at LIMIT 200`,

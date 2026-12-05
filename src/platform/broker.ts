@@ -2,19 +2,12 @@ import amqp, { type ChannelModel, type ConfirmChannel, type ConsumeMessage } fro
 import type { Redis } from 'ioredis';
 import { config } from './config.js';
 import { EVENTS_EXCHANGE, QUEUES, RETRY_TIERS_MS, type QueueDef } from './topology.js';
-import { log, withTrace, component } from './trace.js';
+import { log, withTrace } from './trace.js';
 import type { Envelope } from './envelope.js';
 import { raiseAlert } from './alerts.js';
 
-/**
- * RabbitMQ wrapper.
- *  - publish(): confirm channel; resolves only after the broker has the message.
- *  - consume(): manual ack, bounded prefetch (back-pressure), tiered delayed
- *    retries (<queue>.retry.<ms> queues dead-lettering back to the queue),
- *    then <queue>.dlq plus an alert once attempts are exhausted.
- * If the connection drops the process exits and the orchestrator restarts it;
- * unacked messages are redelivered, which every handler tolerates.
- */
+// RabbitMQ wrapper: confirmed publishes, manual acks, tiered retries, then DLQ + alert.
+// The process exits if the connection drops; unacked messages are redelivered.
 export class Broker {
   private constructor(
     private conn: ChannelModel,
@@ -91,7 +84,6 @@ export class Broker {
       try {
         env = JSON.parse(msg.content.toString());
       } catch {
-        // Unparseable: retrying cannot help.
         ch.sendToQueue(`${q.name}.dlq`, msg.content, { persistent: true, headers: msg.properties.headers });
         await raiseAlert(this.redis, { kind: 'poison-message', queue: q.name, detail: 'unparseable JSON' });
         ch.ack(msg);
@@ -166,4 +158,3 @@ export class Broker {
   }
 }
 
-export { component };

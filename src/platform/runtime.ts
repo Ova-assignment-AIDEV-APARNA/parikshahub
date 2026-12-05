@@ -18,7 +18,6 @@ export interface Ctx {
   broker: Broker;
 }
 
-/** Connect to everything a component of `service` needs. */
 export async function bootstrap(service: string, schema: string, opts: { migrate?: boolean; relay?: boolean } = {}): Promise<Ctx> {
   const redis = new Redis(config.redisUrl, { maxRetriesPerRequest: 2, lazyConnect: false });
   redis.on('error', (e) => log.warn({ err: String(e) }, 'redis error'));
@@ -37,11 +36,7 @@ export function traceMiddleware(req: Request, res: Response, next: NextFunction)
   withTrace(id, () => next());
 }
 
-/**
- * Express app with the platform conventions: trace IDs, auth, JSON errors and
- * the admin endpoints every service exposes (health, clock, alerts, queues,
- * invariants, reset).
- */
+/** Express app with tracing, auth, error handling and the shared admin endpoints. */
 export function createApp(
   ctx: Ctx,
   hooks: { reset?: () => Promise<void>; invariants?: () => Promise<InvariantResult[]> } = {},
@@ -49,7 +44,7 @@ export function createApp(
   const app = express();
   app.disable('x-powered-by');
   app.use(traceMiddleware);
-  // Keep the raw body: webhook signatures are verified over the exact bytes received.
+  // Raw body is kept for webhook signature checks.
   app.use(express.json({ limit: '20mb', verify: (req: any, _res, buf) => (req.rawBody = buf.toString()) }));
   app.use(authenticate);
 
@@ -72,7 +67,6 @@ export function createApp(
     const { rows: [r] } = await ctx.db.query(`SELECT count(*)::int AS unpublished FROM ${ctx.schema}.outbox WHERE published_at IS NULL`);
     res.json(r);
   });
-  // Fault injection (scenario runner): kill a component, or hold it down until released.
   app.post('/admin/chaos', requireRole('admin'), async (req, res) => {
     const { component, action } = req.body as { component: string; action: 'kill' | 'down' | 'up' };
     if (action === 'down') await ctx.redis.set(`chaos:down:${component}`, '1');
@@ -117,7 +111,6 @@ export interface InvariantResult {
   detail?: unknown;
 }
 
-/** Call another service's HTTP API, carrying the trace ID. */
 export async function callService(url: string, init: { method?: string; body?: unknown; token?: string } = {}) {
   const r = await fetch(url, {
     method: init.method ?? (init.body ? 'POST' : 'GET'),
@@ -139,7 +132,7 @@ export async function callService(url: string, init: { method?: string; body?: u
   return { status: r.status, ok: r.ok, json };
 }
 
-/** Run `fn` every `ms` without overlapping runs; errors are logged, not fatal. */
+/** Non-overlapping interval. */
 export function every(ms: number, name: string, fn: () => Promise<unknown>) {
   let running = false;
   const t = setInterval(async () => {

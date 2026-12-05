@@ -1,6 +1,6 @@
 # Result lookup load test
 
-Run: 2026-12-05T04:54:19.377Z · target http://localhost:3005 · 3000 distinct candidates · 8s per step · local
+Run: 2026-12-05T04:54:19.377Z | target http://localhost:3005 | 3000 distinct candidates | 8s per step | local
 
 | scenario | connections | req/s | p50 ms | p99 ms | max ms | errors | requests |
 |---|---:|---:|---:|---:|---:|---:|---:|

@@ -7,10 +7,7 @@ import { traceMiddleware, callService } from '../platform/runtime.js';
 import { encodeSheet, encodeBatch, sha256, rng } from '../domain/sheetFormat.js';
 import { simulatedResponses } from '../domain/demo.js';
 
-// Simulators for everything outside the platform: payment gateway, SMS
-// vendor, WhatsApp vendor, department endpoints and scanning hubs. Each has
-// switches (POST /faults) to inject the failures described in the brief.
-// State is in memory: restarting the simulator is "a new day at the vendor".
+// Simulated gateway, SMS/WhatsApp vendors, departments and hubs. Faults via POST /faults.
 
 const faults = {
   gateway: { createTimeoutMs: 0, payResponseTimeoutMs: 0, callbacks: 1, lateCallbackMs: 0, statusPendingCount: 0, dropCallbacks: false },
@@ -20,7 +17,7 @@ const faults = {
 };
 const defaults = JSON.parse(JSON.stringify(faults));
 
-// ------------------------------- gateway ----------------------------------
+// Gateway
 interface Order { orderId: string; amount: number; ref: string; callbackUrl: string; status: 'created' | 'captured' | 'failed'; txnId?: string; statusQueriesSinceCapture: number }
 const orders = new Map<string, Order>();
 const refunds = new Map<string, { refundId: string; txnId: string; amount: number }>();
@@ -39,7 +36,7 @@ async function sendGatewayCallback(o: Order) {
   }
 }
 
-// --------------------------------- sms / wa -------------------------------
+// SMS / WhatsApp
 interface Msg { clientMsgId: string; to: string; body: string; vendorMsgId: string; delivered: boolean; submissions: number }
 const vendors = {
   sms: { msgs: new Map<string, Msg>(), windowSec: 0, inWindow: 0, rejected429: 0, dropped: 0 },
@@ -64,7 +61,6 @@ function vendorSend(kind: 'sms' | 'wa') {
     const { clientMsgId, to, body, callbackUrl } = req.body;
     const existing = v.msgs.get(clientMsgId);
     if (existing) {
-      // Vendor-side idempotency on clientMsgId: no second delivery.
       existing.submissions++;
       return void res.json({ vendorMsgId: existing.vendorMsgId, duplicate: true });
     }
@@ -84,10 +80,10 @@ function vendorSend(kind: 'sms' | 'wa') {
   };
 }
 
-// ------------------------------- departments ------------------------------
+// Departments
 const deptReceived = new Map<string, { ids: Map<string, number>; events: any[]; rejected: number }>();
 
-// ---------------------------------- hubs ----------------------------------
+// Hubs
 interface Batch { hubId: string; batchId: string; data: Buffer; chunkSize: number; uploadId?: string }
 const batches = new Map<string, Batch>();
 
@@ -147,14 +143,13 @@ export async function startSimulators() {
     res.json({ ok: true });
   });
 
-  // ---- payment gateway ----
   app.post('/gw/orders', async (req, res) => {
     if (faults.gateway.createTimeoutMs) await new Promise((r) => setTimeout(r, faults.gateway.createTimeoutMs));
     const { orderId, amount, ref, callbackUrl } = req.body;
     if (!orders.has(orderId)) orders.set(orderId, { orderId, amount, ref, callbackUrl, status: 'created', statusQueriesSinceCapture: 0 });
     res.status(201).json({ orderId });
   });
-  // The customer pays. The gateway captures AT MOST ONCE per order id.
+  // captures at most once per order
   app.post('/gw/orders/:id/pay', async (req, res) => {
     const o = orders.get(req.params.id);
     if (!o) return void res.status(404).json({ error: 'no such order' });
@@ -164,7 +159,6 @@ export async function startSimulators() {
       o.statusQueriesSinceCapture = 0;
       const g = faults.gateway;
       if (!g.dropCallbacks) {
-        // First callback(s) promptly, last one late if configured.
         for (let i = 0; i < g.callbacks; i++) {
           const late = i === g.callbacks - 1 && g.lateCallbackMs > 0;
           setTimeout(() => sendGatewayCallback(o), late ? g.lateCallbackMs : 50 + i * 50).unref();
@@ -172,7 +166,6 @@ export async function startSimulators() {
       }
     }
     if (faults.gateway.payResponseTimeoutMs) {
-      // The customer's browser times out; the money is already captured.
       await new Promise((r) => setTimeout(r, faults.gateway.payResponseTimeoutMs));
       return void res.status(504).json({ error: 'gateway timeout' });
     }
@@ -186,7 +179,6 @@ export async function startSimulators() {
   app.get('/gw/orders/:id', (req, res) => {
     const o = orders.get(req.params.id);
     if (!o) return void res.status(404).json({ error: 'no such order' });
-    // Fault: status API lags the callback ("the two do not always agree").
     if (o.status === 'captured' && o.statusQueriesSinceCapture++ < faults.gateway.statusPendingCount) return void res.json({ orderId: o.orderId, status: 'pending' });
     res.json({ orderId: o.orderId, status: o.status, txnId: o.txnId, amount: o.amount });
   });
@@ -197,7 +189,6 @@ export async function startSimulators() {
     if (!refunds.has(idempotencyKey)) refunds.set(idempotencyKey, { refundId: `RF-${idempotencyKey}`, txnId, amount });
     res.json(refunds.get(idempotencyKey));
   });
-  // The bank's view of money: what was actually captured and refunded.
   app.get('/gw/ledger', (_q, res) => {
     res.json({
       captures: [...orders.values()].filter((o) => o.status === 'captured').map((o) => ({ orderId: o.orderId, ref: o.ref, txnId: o.txnId, amount: o.amount })),
@@ -205,7 +196,6 @@ export async function startSimulators() {
     });
   });
 
-  // ---- SMS + WhatsApp vendors ----
   app.post('/sms/send', vendorSend('sms'));
   app.post('/wa/send', vendorSend('wa'));
   app.get('/vendors/stats', (_q, res) => {
@@ -222,7 +212,6 @@ export async function startSimulators() {
     }
     res.json(out);
   });
-  // Deliveries per recipient per notification key (key = clientMsgId minus ":<channel>").
   app.get('/vendors/deliveries', (_q, res) => {
     const out: Record<string, { sms: number; wa: number }> = {};
     for (const [k, v] of Object.entries(vendors) as ['sms' | 'wa', (typeof vendors)['sms']][])
@@ -235,7 +224,6 @@ export async function startSimulators() {
     res.json(out);
   });
 
-  // ---- department endpoints ----
   app.post('/dept/:id/hook', (req, res) => {
     const id = String(req.params.id);
     const rec = deptReceived.get(id) ?? { ids: new Map<string, number>(), events: [] as any[], rejected: 0 };
@@ -257,8 +245,6 @@ export async function startSimulators() {
     res.json({ count: rec?.events.length ?? 0, unique: rec?.ids.size ?? 0, rejected: rec?.rejected ?? 0, events: rec?.events ?? [] });
   });
 
-  // ---- scanning hubs ----
-  // Generate a batch of answer sheets for the given candidates and upload it.
   app.post('/hub/send', async (req, res) => {
     const { hubId = 'HUB01', batchId, candidates = [], seed = 1, unreadable = 0, corrupt = 0, chunkSize = 64 * 1024, breakAfterChunks, serialPrefix = '' } = req.body;
     const k = `${hubId}|${batchId}`;
@@ -281,7 +267,6 @@ export async function startSimulators() {
       res.status(502).json({ error: String(e.message) });
     }
   });
-  // Resume (or re-send) a previously generated batch: only missing chunks go over the wire.
   app.post('/hub/resume', async (req, res) => {
     const b = batches.get(`${req.body.hubId ?? 'HUB01'}|${req.body.batchId}`);
     if (!b) return void res.status(404).json({ error: 'unknown batch' });

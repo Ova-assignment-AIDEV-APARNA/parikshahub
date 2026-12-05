@@ -3,8 +3,6 @@ import { config } from '../src/platform/config.js';
 import { rng } from '../src/domain/sheetFormat.js';
 import { trueKey } from '../src/domain/demo.js';
 
-// Scenario-runner toolkit. Everything goes through the services' documented
-// HTTP interfaces (and the simulators' fault switches) — never the databases.
 
 export const ADMIN = issueToken('scenario-runner', 'admin', 6 * 3600);
 export const U = {
@@ -37,11 +35,11 @@ export class Ctx {
   }
   note(msg: string) {
     this.log.push(msg);
-    if (this.verbose) console.log(`   · ${msg}`);
+    if (this.verbose) console.log(`   | ${msg}`);
   }
   check(name: string, ok: boolean, detail?: unknown) {
     this.checks.push({ name, ok, detail: ok ? undefined : detail });
-    if (this.verbose) console.log(`   ${ok ? '✓' : '✗'} ${name}${ok ? '' : ' ' + JSON.stringify(detail)?.slice(0, 300)}`);
+    if (this.verbose) console.log(`   ${ok ? 'ok' : 'FAIL'} ${name}${ok ? '' : ' ' + JSON.stringify(detail)?.slice(0, 300)}`);
   }
   async api(svc: Svc, path: string, opts: { method?: string; body?: unknown; token?: string | null; expect?: number[] } = {}) {
     const headers: Record<string, string> = { 'content-type': 'application/json', 'x-trace-id': `scenario-${this.seed}-${Math.floor(this.rand() * 1e9)}` };
@@ -79,11 +77,7 @@ export async function waitFor<T>(what: string, fn: () => Promise<T | false | nul
   }
 }
 
-/**
- * Wait until the system is idle: every outbox published and every queue empty,
- * observed several times in a row (a message being handled is not visible in
- * queue depth, so one empty reading is not enough).
- */
+/** Idle = no unpublished outbox rows and empty queues, several readings in a row. */
 export async function quiesce(c: Ctx, timeoutMs = 180_000) {
   let idle = 0;
   await waitFor(
@@ -101,7 +95,6 @@ export async function quiesce(c: Ctx, timeoutMs = 180_000) {
   );
 }
 
-/** Wait until every upload is ingested and every image decoded. */
 export async function scanningSettled(c: Ctx) {
   await waitFor('scanning to settle', async () => {
     const s = await c.get('scan', '/stats');
@@ -118,13 +111,12 @@ export async function resetAll(c: Ctx) {
   await c.api('reg', '/admin/clock', { body: { at: null }, method: 'POST' });
   await c.api('reg', '/admin/emit-versions', { method: 'PUT', body: { versions: [1, 2] } });
   await c.api('score', '/admin/normalisation-fault', { method: 'POST', body: {} });
-  // Drain anything left in the queues from a previous run.
   await sleep(300);
 }
 
 export async function setClock(c: Ctx, at: Date) {
   await c.post('reg', '/admin/clock', { at: at.toISOString() });
-  await sleep(500); // every process picks it up within ~200ms
+  await sleep(500);
 }
 export async function advanceClock(c: Ctx, ms: number) {
   await c.post('reg', '/admin/clock', { advanceMs: ms });
@@ -155,7 +147,6 @@ export async function assignments(c: Ctx): Promise<{ applicantId: string; centre
   return c.get('alloc', '/assignments?limit=50000');
 }
 
-/** Mark everyone present except `absent`, in several out-of-order batches per centre/shift. */
 export async function sendAttendance(c: Ctx, as: { applicantId: string; centreId: string; shift: string }[], absent = new Set<string>()) {
   const groups = new Map<string, typeof as>();
   for (const a of as) groups.set(`${a.centreId}|${a.shift}`, [...(groups.get(`${a.centreId}|${a.shift}`) ?? []), a]);
@@ -197,7 +188,7 @@ export const EXPERT = issueToken('expert-1', 'expert', 6 * 3600);
 export const CONTROLLER = issueToken('controller-1', 'controller', 6 * 3600);
 export const candidateToken = (id: string) => issueToken(id, 'candidate', 3600);
 
-/** Provisional key = true key with 3 deliberate errors (Q5, Q17, Q33), which the revision fixes. */
+// Provisional key has Q5, Q17, Q33 wrong.
 export function provisionalKey(shift: string, seed: number) {
   const k = [...trueKey(shift, seed)];
   for (const q of [5, 17, 33]) k[q - 1] = 'ABCD'[('ABCD'.indexOf(k[q - 1]) + 1) % 4];
@@ -208,7 +199,7 @@ export async function publishProvisionalKeys(c: Ctx) {
   for (const shift of config.exam.shifts) await c.post('score', `/keys/${shift}`, { answers: provisionalKey(shift, c.seed), reason: 'provisional key' }, EXPERT);
 }
 
-/** Revised key: fix 3 answers and drop Q100 (the brief's scenario 10). */
+// Final key fixes them and drops Q100.
 export async function publishFinalKeys(c: Ctx, shifts: readonly string[] = config.exam.shifts) {
   for (const shift of shifts) {
     const t = trueKey(shift, c.seed);
@@ -229,7 +220,6 @@ export async function closeShifts(c: Ctx) {
   for (const shift of config.exam.shifts) await c.post('scan', `/shifts/${shift}/close`, {}, CONTROLLER);
 }
 
-/** Collect every service's own invariant checks and record them. */
 export async function checkServiceInvariants(c: Ctx) {
   for (const s of ['reg', 'alloc', 'scan', 'score', 'results', 'notif'] as Svc[]) {
     const r = await c.get(s, '/admin/invariants');
@@ -237,7 +227,7 @@ export async function checkServiceInvariants(c: Ctx) {
   }
 }
 
-/** Invariants checked from outside, against the simulators (the "real world"). */
+// Checks against the simulators (gateway ledger, vendor deliveries, departments).
 export async function checkWorldInvariants(c: Ctx) {
   const ledger = await c.get('sim', '/gw/ledger');
   const byRef = new Map<string, number>();

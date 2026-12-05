@@ -5,12 +5,7 @@ import { pipelineToStaged, publish, T0 } from '../scenarios/scenarios.js';
 import { demoApplicants } from '../src/domain/demo.js';
 import { config } from '../src/platform/config.js';
 
-// Scaled-down load test of result lookups (the result-day hot path).
-//   npm run load -- [--prepare] [--candidates 5000] [--duration 10] [--target http://localhost:3005]
-// --prepare runs the whole pipeline and publishes a result first.
-// Steps the number of concurrent connections up until latency or errors
-// show where it starts to struggle, then repeats one step with the scoring
-// services stopped. Writes load/results.md.
+// npm run load -- [--prepare] [--candidates N] [--duration S]. Writes load/results.md.
 
 const arg = (n: string, d?: string) => {
   const i = process.argv.indexOf(`--${n}`);
@@ -24,7 +19,7 @@ async function main() {
   const target = arg('target', config.urls.results)!;
   const c = new Ctx(seed, n, true);
   if (process.argv.includes('--prepare')) {
-    console.log(`preparing: ${n} candidates through the full pipeline…`);
+    console.log(`preparing: ${n} candidates through the full pipeline...`);
     const { rev } = await pipelineToStaged(c);
     await setClock(c, T0);
     await publish(c, rev.revision, new Date(T0.getTime() + 60_000));
@@ -54,7 +49,6 @@ async function main() {
     console.log(r);
     rows.push(r);
   }
-  // Same load with the scoring service and the results worker stopped.
   for (const comp of ['scoring-api', 'scoring-worker', 'results-worker']) await c.post('reg', '/admin/chaos', { component: comp, action: 'down' });
   await new Promise((r) => setTimeout(r, 1500));
   const down = await run(100, 'scoring + results-worker stopped');
@@ -65,7 +59,7 @@ async function main() {
   const md = [
     `# Result lookup load test`,
     ``,
-    `Run: ${new Date().toISOString()} · target ${target} · ${people.length} distinct candidates · ${duration}s per step · ${process.env.LOAD_ENV ?? 'local'}`,
+    `Run: ${new Date().toISOString()} | target ${target} | ${people.length} distinct candidates | ${duration}s per step | ${process.env.LOAD_ENV ?? 'local'}`,
     ``,
     `| scenario | connections | req/s | p50 ms | p99 ms | max ms | errors | requests |`,
     `|---|---:|---:|---:|---:|---:|---:|---:|`,

@@ -3,8 +3,7 @@ import { SCENARIOS } from '../../scenarios/scenarios.js';
 import { runScenarios } from '../../scenarios/runner.js';
 import { config } from '../../src/platform/config.js';
 
-// Every scenario is an automated test: the same code the scenario runner runs,
-// against the live system (skipped if the platform is not running).
+// Skipped when the platform is not running.
 const live = await fetch(`${config.urls.registration}/health`).then((r) => r.ok, () => false);
 const seed = Number(process.env.SEED ?? 42);
 const only = process.env.SCENARIOS?.split(',').map(Number);

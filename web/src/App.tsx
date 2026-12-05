@@ -1,7 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
 
-// A plain working interface over the documented APIs, one panel per role.
-// The brief judges the core; this exists so each role can drive the system.
 
 type Session = { token: string; role: string; sub: string };
 const SVC = { reg: 'registration', alloc: 'allocation', scan: 'scanning', score: 'scoring', results: 'results', notif: 'notification', sim: 'simulators' } as const;
@@ -31,13 +29,12 @@ function Output({ value }: { value: unknown }) {
   return <pre>{JSON.stringify(value, null, 2)}</pre>;
 }
 
-/** A button that calls the API and shows the answer underneath. */
 function Action({ label, run, secondary }: { label: string; run: () => Promise<unknown>; secondary?: boolean }) {
   const [out, setOut] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   return (
     <div>
-      <button className={secondary ? 'secondary' : ''} disabled={busy} onClick={async () => { setBusy(true); try { setOut(await run()); } catch (e) { setOut(e); } setBusy(false); }}>{busy ? '…' : label}</button>
+      <button className={secondary ? 'secondary' : ''} disabled={busy} onClick={async () => { setBusy(true); try { setOut(await run()); } catch (e) { setOut(e); } setBusy(false); }}>{busy ? '...' : label}</button>
       <Output value={out} />
     </div>
   );
@@ -109,9 +106,8 @@ function Candidate({ s }: { s: Session }) {
     <>
       <Panel title="My application and fee">
         <Action label="Show application" run={() => api('reg', `/applicants/${s.sub}`)} />
-        <Action label="Pay exam fee (₹500)" run={async () => {
+        <Action label="Pay exam fee (Rs 500)" run={async () => {
           const p = await api('reg', `/applicants/${s.sub}/payments`, { method: 'POST', body: {} });
-          // Demo: the simulated gateway's "customer pays" step.
           const paid = await fetch(`/api/simulators/gw/orders/${p.orderId}/pay`, { method: 'POST' }).then((r) => r.json());
           return { order: p, gateway: paid };
         }} />
@@ -124,7 +120,7 @@ function Candidate({ s }: { s: Session }) {
           window.open(URL.createObjectURL(await r.blob()));
         }}>Download PDF</button>
       </Panel>
-      <Panel title="Answer key objection (₹100 per question, refunded if upheld)">
+      <Panel title="Answer key objection (Rs 100 per question, refunded if upheld)">
         <div className="row">
           <select value={obj.shift} onChange={(e) => setObj({ ...obj, shift: e.target.value })}><option>S1</option><option>S2</option><option>S3</option></select>
           <input type="number" min={1} max={150} value={obj.question} onChange={(e) => setObj({ ...obj, question: Number(e.target.value) })} />
@@ -225,8 +221,8 @@ function Reviewer({ s }: { s: Session }) {
   const load = async () => setQ(await api('scan', '/review-queue'));
   useEffect(() => void load(), []);
   return (
-    <Panel title={`Manual review queue (${q?.total ?? '…'})`}>
-      <p className="muted">'?' marks could not be read. Replace each with A–D or '-' (blank) and submit.</p>
+    <Panel title={`Manual review queue (${q?.total ?? '...'})`}>
+      <p className="muted">'?' marks could not be read. Replace each with A-D or '-' (blank) and submit.</p>
       {q?.items.map((it: any) => <ReviewItem key={it.serial} it={it} submit={async (r) => { await api('scan', `/review/${it.serial}`, { body: { responses: r } }); await load(); }} />)}
     </Panel>
   );
@@ -262,7 +258,7 @@ export function App() {
   };
   return (
     <>
-      <header><strong>ParikshaHub · Saptagiri State Recruitment Board</strong>{s && <span>{s.role} {s.sub} <button className="secondary" onClick={() => login(null)}>Sign out</button></span>}</header>
+      <header><strong>ParikshaHub | Saptagiri State Recruitment Board</strong>{s && <span>{s.role} {s.sub} <button className="secondary" onClick={() => login(null)}>Sign out</button></span>}</header>
       <main>
         {!s && <Login onLogin={login} />}
         {s?.role === 'candidate' && <Candidate s={s} />}

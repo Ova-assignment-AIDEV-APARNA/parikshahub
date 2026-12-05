@@ -2,9 +2,7 @@ import type { Redis } from 'ioredis';
 import { log, currentTraceId, component } from './trace.js';
 import { nowMs } from './clock.js';
 
-// "Someone is told": alerts go to the log at error level (where a log-based
-// alert rule pages on-call, see docs/operations.md) and to a capped Redis
-// list that the ops UI and GET /admin/alerts on every service show.
+// Alerts go to the error log and to a capped Redis list (GET /admin/alerts).
 export const ALERTS_KEY = 'platform:alerts';
 
 export async function raiseAlert(redis: Redis | undefined, a: Record<string, unknown> & { kind: string }) {

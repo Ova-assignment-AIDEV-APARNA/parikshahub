@@ -12,7 +12,6 @@ CREATE TABLE results.departments (
   secret text NOT NULL
 );
 --> statement-breakpoint
--- A revision is immutable once created. Corrections create a new revision.
 CREATE TABLE results.revisions (
   revision int PRIMARY KEY,
   norm_version int NOT NULL UNIQUE,
@@ -58,7 +57,6 @@ CREATE TABLE results.candidate_changes (
   PRIMARY KEY (revision, applicant_id)
 );
 --> statement-breakpoint
--- Per-department ordered feed. delivery_key makes each notification unique.
 CREATE TABLE results.dept_deliveries (
   id bigserial PRIMARY KEY,
   dept_id text NOT NULL,

@@ -1,13 +1,7 @@
 import { config } from './platform/config.js';
 import { log } from './platform/trace.js';
 
-// Demo data: `node dist/src/main.js seed` (run once by docker compose).
-//   SEED_APPLICANTS (default 5000) applicants, SEED (default 1).
-//   SEED_STAGE=registered  -> applicants, centres, departments only
-//   SEED_STAGE=published   -> (default) the whole exam: allocation, admit cards,
-//                             sheets, keys (provisional + revised), and a result
-//                             published at the next minute.
-// Idempotent: if a result revision already exists it does nothing.
+// Demo data. SEED_STAGE=registered stops after registration; default runs a full exam.
 export async function seed() {
   const n = Number(process.env.SEED_APPLICANTS ?? 5000);
   const stage = process.env.SEED_STAGE ?? 'published';
