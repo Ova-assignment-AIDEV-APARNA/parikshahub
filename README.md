@@ -14,11 +14,10 @@ git clone <this repo> && cd parikshahub
 docker compose up -d --build
 ```
 
-This starts PostgreSQL, Redis, RabbitMQ, MinIO, all 6 services, 11 worker kinds, the simulators and the gateway. The `seed` container then runs a whole exam with 5,000 demo applicants: allocation, admit cards, scanned sheets, provisional and revised keys, and a result published at the next minute (takes a few minutes; `docker compose logs -f seed`).
+This starts PostgreSQL, Redis, RabbitMQ, an S3-compatible store (moto), all 6 services, 11 worker kinds, the simulators and the gateway. The `seed` container then runs a whole exam with 5,000 demo applicants: allocation, admit cards, scanned sheets, provisional and revised keys, and a result published at the next minute (takes a few minutes; `docker compose logs -f seed`).
 
 - UI and API: http://localhost:8080
 - RabbitMQ console: http://localhost:15672 (pariksha / pariksha)
-- MinIO console: http://localhost:9001 (minioadmin / minioadmin)
 
 Change the size with `SEED_APPLICANTS=20000 docker compose up -d`.
 

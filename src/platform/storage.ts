@@ -11,7 +11,7 @@ export const s3 = new S3Client({
 const Bucket = config.s3.bucket;
 
 export async function ensureBucket() {
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 60; i++) {
     try {
       await s3.send(new CreateBucketCommand({ Bucket }));
       return;

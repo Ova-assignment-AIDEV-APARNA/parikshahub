@@ -10,7 +10,7 @@ Demo deployment (one VM, the same compose file the reviewer runs):
 - `git clone ... && cd parikshahub && cp .env.example .env` (set `AUTH_SECRET`, `GATEWAY_CALLBACK_SECRET`, `PUBLIC_BASE_URL=https://<domain>`).
 - `docker compose up -d --build` (starts everything and seeds demo data: `SEED_APPLICANTS=5000`, published result).
 - TLS: Caddy in front of the gateway: `caddy reverse-proxy --from <domain> --to localhost:8080`.
-- Only port 443 (gateway) is public. RabbitMQ (15672) and MinIO (9001) consoles are bound to localhost / SSH tunnel.
+- Only port 443 (gateway) is public. The RabbitMQ console (15672) is bound to localhost / SSH tunnel.
 - `ALLOW_RESET=true` is kept on the demo so reviewers can run the scenario runner against it. In production it must be `false`.
 
 Production shape (what I would run for the board):

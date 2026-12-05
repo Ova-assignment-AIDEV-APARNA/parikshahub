@@ -100,7 +100,7 @@ flowchart LR
 
   PG[(PostgreSQL<br/>schema per service)]
   RD[(Redis<br/>read models, clock, rate limit)]
-  S3[(MinIO / S3<br/>images, PDFs, snapshots)]
+  S3[(S3-compatible store<br/>images, PDFs, snapshots)]
 
   SIM[simulators: gateway, SMS, WhatsApp, hubs, departments]
   REG <--> SIM
@@ -194,6 +194,7 @@ Scales are reduced so that the whole suite runs in about 15 minutes on a laptop.
 - Demo auth: static staff users, HMAC tokens, no revocation.
 - Single Postgres instance with schema-per-service (one could move each schema to its own database without code changes; there are no cross-schema queries).
 - Not tested against Docker in this environment: the compose file was validated (`docker compose config`), and the platform, tests and scenarios were run as local processes against Postgres 16, Redis 7, RabbitMQ and an S3-compatible server (moto). `docker compose up` should be run once before submission.
+- The compose stack uses moto as its S3-compatible store (the MinIO image is no longer on Docker Hub). moto keeps objects in memory, so restarting the `s3` container loses stored files; production uses real S3.
 - Timers in docker-compose (SMS receipt timeout 8 s, payment re-check 3 s) are short for demos. Production values are in operations.md.
 
 ## 8. Use of AI tools

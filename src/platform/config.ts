@@ -9,8 +9,8 @@ export const config = {
   s3: {
     endpoint: env('S3_ENDPOINT', 'http://localhost:9000'),
     region: env('S3_REGION', 'us-east-1'),
-    accessKeyId: env('S3_ACCESS_KEY', 'minioadmin'),
-    secretAccessKey: env('S3_SECRET_KEY', 'minioadmin'),
+    accessKeyId: env('S3_ACCESS_KEY', 'local'),
+    secretAccessKey: env('S3_SECRET_KEY', 'local'),
     bucket: env('S3_BUCKET', 'parikshahub'),
   },
   authSecret: env('AUTH_SECRET', 'dev-only-secret-change-me'),
