@@ -2,7 +2,6 @@
 
 The exam platform for the (fictional) Saptagiri State Recruitment Board, from application to final selection: fees, centre allocation, admit cards, answer-sheet scanning, scoring, answer-key objections, result publication and notifications. It is built so the brief's ten invariants hold under retries, crashes, duplicates and reordering.
 
-- Live URL: _TODO: add after deployment (see docs/operations.md section 1)_
 - Video: _TODO_
 
 ## One command
@@ -71,17 +70,6 @@ Every request, job and event carries one `traceId` (HTTP header `x-trace-id`, in
 
 ```bash
 docker compose logs --no-log-prefix | grep <traceId>
-```
-
-## Without Docker (development)
-
-Needs Node 22, PostgreSQL 16, Redis, RabbitMQ and an S3-compatible store on default ports (see `src/platform/config.ts`):
-
-```bash
-npm ci && (cd web && npm ci && npm run build) && npm run build
-scripts/local-stack.sh start      # every component as a supervised local process
-npm run scenario -- --scenario all
-scripts/local-stack.sh stop
 ```
 
 ## Documents
