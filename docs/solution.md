@@ -45,7 +45,7 @@ Left out, deliberately: a real OMR engine (simulated, see section 8), real authe
 | C1 | Chairman: "a published result must never be wrong" vs. scenario 14 (a published result turns out wrong). | Results can't be guaranteed never wrong, but they can be guaranteed never to change *silently*. Publication requires every sheet scored against final keys (INV6). Corrections are append-only revisions with reasons and per-candidate diffs (INV7). |
 | C2 | "Live at the exact minute, for everyone at once" vs. 20 lakh lookups. A cron that flips a switch is late or uneven across replicas. | The read model is written to Redis before the minute. Every lookup compares `now()` with `publishAt` itself, so visibility doesn't depend on any job running on time. The ticker that marks a revision live only starts notifications. |
 | C3 | Allocation "by district preference, then application time" vs. "accessibility needs must be met". Pure time order can give away the last ground-floor seats. | Accessibility candidates are placed first (in application order), then everyone else. A need is a hard constraint; time order is a fairness rule within each group. |
-| C4 | "Re-running gives the same result" vs. "a centre cancels". A full re-run after cancellation would move people who don't need to move. | Determinism is defined over the data *including* the cancellation. Full allocation is frozen once admit cards are released (409); after that, only relocation of the cancelled centre's candidates is allowed. Relocation is also deterministic and keeps each candidate's shift when any preferred district has room (all 351 in the test kept it). |
+| C4 | "Re-running gives the same result" vs. "a centre cancels". A full re-run after cancellation would move people who don't need to move. | Determinism is defined over the data *including* the cancellation. Full allocation is frozen once admit cards are released (409); after that, only relocation of the cancelled centre's candidates is allowed. Relocation is also deterministic and keeps each candidate's shift when any preferred district has room (all 370 in the test kept it). |
 | C5 | Three preferred districts can all be full. | The candidate is placed in the first district (by id) with room and flagged `outsidePreference`. If total suitable capacity is short, the run fails and nothing is written (better than leaving someone without a seat). |
 | C6 | "Upheld" is undefined. | Upheld means the claimed answer is accepted by the revised key and wasn't before, or the question was dropped. Every objector to a dropped question is refunded. Objections close once a shift's key is final. |
 | C7 | Scanning says "don't wait for unreadable sheets" vs. normalisation needing every raw score of a shift. | Raw scoring never waits. Closing a shift, and so normalising it and publishing, waits until the shift has no sheets in review, no pending attendance, no unprocessed uploads and no unresolved corrupt images. |
@@ -156,13 +156,13 @@ ADR-12 - Signed tokens verified locally. No auth-service hop on the hot path. Ca
 
 ## 6. Scenarios
 
-All 18 scenarios run end to end through `npm run scenario` against the live system (local process stack, seed 42). Each ends by checking every service's invariants plus the "world" invariants against the simulators (gateway ledger, vendor deliveries, department receipts). Each scenario is also a vitest test (`test/scenarios`).
+All 18 scenarios run end to end through `npm run scenario` against the live system (docker compose in a 4-core GitHub Codespace, seed 42). Each ends by checking every service's invariants plus the "world" invariants against the simulators (gateway ledger, vendor deliveries, department receipts). Each scenario is also a vitest test (`test/scenarios`).
 
 | # | Scenario | Status | Scale used |
 |---|---|---|---|
 | 1 | Payment timeout, duplicate and late callbacks | pass | 1 applicant |
 | 2 | Allocation, no overfill, accessibility, identical re-run | pass | 20,000 live; 9 lakh in unit test (1.7 s) |
-| 3 | Centre cancels; only its candidates move; reissue; notify once | pass | 3,000 (351 moved) |
+| 3 | Centre cancels; only its candidates move; reissue; notify once | pass | 3,000 (370 moved) |
 | 4 | Admit-card worker killed halfway | pass | 3,000 |
 | 5 | Photo update jumps the bulk queue | pass | 4,000 |
 | 6 | Status checks during generation | pass | 3,000 requests, 50 concurrent |
@@ -193,7 +193,6 @@ Scales are reduced so that the whole suite runs in about 15 minutes on a laptop.
 - The SMS/WhatsApp receipt webhooks are unsigned (the simulators don't sign). A real vendor's signature check would go in `POST /dlr/:channel`.
 - Demo auth: static staff users, HMAC tokens, no revocation.
 - Single Postgres instance with schema-per-service (one could move each schema to its own database without code changes; there are no cross-schema queries).
-- Not tested against Docker in this environment: the compose file was validated (`docker compose config`), and the platform, tests and scenarios were run as local processes against Postgres 16, Redis 7, RabbitMQ and an S3-compatible server (moto). `docker compose up` should be run once before submission.
 - The compose stack uses moto as its S3-compatible store (the MinIO image is no longer on Docker Hub). moto keeps objects in memory, so restarting the `s3` container loses stored files; production uses real S3.
 - Timers in docker-compose (SMS receipt timeout 8 s, payment re-check 3 s) are short for demos. Production values are in operations.md.
 

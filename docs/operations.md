@@ -2,7 +2,7 @@
 
 ## 1. Deployed setup
 
-Status: deployment is a TODO for the submitter. No public URL was set up while building. The intended setup is below, with the exact commands.
+The live URL is in the README. The setup is below.
 
 Demo deployment (one VM, the same compose file the reviewer runs):
 
