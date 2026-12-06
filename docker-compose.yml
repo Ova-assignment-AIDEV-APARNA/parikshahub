@@ -47,9 +47,9 @@ services:
     healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, timeout: 3s, retries: 30 }
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
+    hostname: rabbitmq
     environment: { RABBITMQ_DEFAULT_USER: pariksha, RABBITMQ_DEFAULT_PASS: pariksha }
     ports: ["15672:15672"]
-    volumes: [rabbitdata:/var/lib/rabbitmq]
     healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 5s, timeout: 10s, retries: 30 }
   # S3-compatible store (moto). Keeps objects in memory.
   s3:
@@ -99,4 +99,4 @@ services:
     command: ["npm", "test"]
     depends_on: {}
 
-volumes: { pgdata: {}, redisdata: {}, rabbitdata: {} }
+volumes: { pgdata: {}, redisdata: {} }
